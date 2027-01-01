@@ -70,6 +70,9 @@ pub use faceplates::{
     faceplate_sony_rolly::{
         SonyRollyFaceplate, SonyRollyLayout, SonyRollyState, SonyRollyUniform,
     },
+    faceplate_sony_xe744::{
+        SonyXe744Faceplate, SonyXe744Layout, SonyXe744State, SonyXe744Uniform,
+    },
     faceplate_up897::{
         SonyUp897Faceplate, SonyUp897Layout, SonyUp897State, SonyUp897Uniform,
     },
@@ -126,6 +129,8 @@ pub use displays::{
     TaE9000VfdDisplay,
     Up897AudioState, Up897ThermalController, Up897ThermalGeometry, Up897ThermalProvider,
     Up897ThermalUniform,
+    VfdCarSonyXe744Controller, VfdCarSonyXe744Geometry, VfdCarSonyXe744Provider,
+    VfdCarSonyXe744Uniform, Xe744AudioState,
     VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider, VfdKenwoodKdcUniform,
     VfdMhc99EsController, VfdMhc99EsGeometry, VfdMhc99EsProvider, VfdMhc99EsUniform,
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,

@@ -59,7 +59,8 @@ pub(crate) fn build_default_controller_registry(
         NdspWave15Provider, OelPioneerP99RsProvider, OelSonyRollyProvider, PcbEnigBusProvider,
         PcbKaptonFlexProvider, RtaWave11Provider,
         RtaWave12Provider, ScopeProvider, ScopesWave13Provider, ScopesWave14Provider,
-        SpectrogramProvider, Up897ThermalProvider, VfdKenwoodKdcProvider, VfdMhc99EsProvider,
+        SpectrogramProvider, Up897ThermalProvider, VfdCarSonyXe744Provider, VfdKenwoodKdcProvider,
+        VfdMhc99EsProvider,
         VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider, VfdSeq711Provider,
         VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrAv850Provider, VfdStrD1011SProvider,
         VfdStrD2020Provider, VfdTaE1000Provider, VfdTaE9000Provider, VfdTechnicsGe90Provider,
@@ -93,6 +94,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(LedKlarkDn60Provider::new(device, audio_group0));
     reg.register(OelPioneerP99RsProvider::new(device, audio_group0));
     reg.register(BioliteAlpineCda9887Provider::new(device, audio_group0));
+    reg.register(VfdCarSonyXe744Provider::new(device, audio_group0));
     reg.register(VfdSonyXrC900Provider::new(device, audio_group0));
     reg.register(VfdKenwoodKdcProvider::new(device, audio_group0));
     reg.register(VfdTaE1000Provider::new(device, audio_group0));

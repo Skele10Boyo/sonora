@@ -214,7 +214,6 @@ fn sample_band_energy(
 /// Shared Wave 03 automotive multi-band VFD compute pipelines compiled once globally.
 pub struct CarVfdWave03Pipelines {
     bgl: wgpu::BindGroupLayout,
-    pipe_xe744: wgpu::ComputePipeline,
     pipe_xe90mk2: wgpu::ComputePipeline,
     pipe_alpine3331: wgpu::ComputePipeline,
     pipe_carrozzeria: wgpu::ComputePipeline,
@@ -266,10 +265,6 @@ impl CarVfdWave03Pipelines {
 
         Self {
             bgl,
-            pipe_xe744: make(
-                "vfd_car_sony_xe744",
-                include_str!("../shaders/vfd_car_sony_xe744.wgsl"),
-            ),
             pipe_xe90mk2: make(
                 "vfd_car_sony_xe90mk2",
                 include_str!("../shaders/vfd_car_sony_xe90mk2.wgsl"),
@@ -291,9 +286,6 @@ impl CarVfdWave03Pipelines {
         kind: HardwareDisplayKind,
     ) -> CarVfdWave03Runtime {
         let (width, height, label) = match kind {
-            HardwareDisplayKind::VfdCarSonyXe744 => {
-                (WAVE03_W, WAVE03_H_1DIN, "sonora_vfd_car_sony_xe744")
-            }
             HardwareDisplayKind::VfdCarSonyXe90Mk2 => {
                 (WAVE03_W, WAVE03_H_1DIN, "sonora_vfd_car_sony_xe90mk2")
             }
@@ -421,7 +413,6 @@ impl CarVfdWave03Pipelines {
     ) {
         rt.update_uniform(queue, snap, dt_sec);
         let pipe = match rt.kind {
-            HardwareDisplayKind::VfdCarSonyXe744 => &self.pipe_xe744,
             HardwareDisplayKind::VfdCarSonyXe90Mk2 => &self.pipe_xe90mk2,
             HardwareDisplayKind::VfdCarAlpine3331 => &self.pipe_alpine3331,
             _ => &self.pipe_carrozzeria,
@@ -533,7 +524,7 @@ impl CarVfdWave03Runtime {
 
         self.eq_markers = [0.0; 16];
         match self.kind {
-            HardwareDisplayKind::VfdCarSonyXe744 | HardwareDisplayKind::VfdCarSonyXe90Mk2 => {
+            HardwareDisplayKind::VfdCarSonyXe90Mk2 => {
                 for (i, &hz) in BANDS_9_SONY_CAR_HZ.iter().enumerate() {
                     self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
                 }
@@ -582,7 +573,7 @@ impl CarVfdWave03Runtime {
         };
 
         match self.kind {
-            HardwareDisplayKind::VfdCarSonyXe744 | HardwareDisplayKind::VfdCarSonyXe90Mk2 => {
+            HardwareDisplayKind::VfdCarSonyXe90Mk2 => {
                 for (i, &fc) in BANDS_9_SONY_CAR_HZ.iter().enumerate() {
                     let lv = sample_band_energy(
                         &snap.bands_512_mid,
@@ -636,7 +627,7 @@ impl CarVfdWave03Runtime {
             }
         }
         let n_active = match self.kind {
-            HardwareDisplayKind::VfdCarSonyXe744 | HardwareDisplayKind::VfdCarSonyXe90Mk2 => 9.0,
+            HardwareDisplayKind::VfdCarSonyXe90Mk2 => 9.0,
             HardwareDisplayKind::VfdCarAlpine3331 => 11.0,
             _ => 15.0,
         };

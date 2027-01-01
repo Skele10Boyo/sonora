@@ -270,3 +270,48 @@ pub(crate) const SONY_MHC_99ES_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+
+pub(crate) const XE744_DISP_PATTERN_OPTS: &[&str] = &[
+    "BAR + PEAK HOLD",
+    "MIRROR HORIZON",
+    "FLOATING VALLEY",
+    "EQ CURVE + RTA",
+];
+
+pub(crate) const XE744_SUB_LPF_OPTS: &[&str] = &[
+    "LPF OFF",
+    "70 Hz (-18 dB/oct)",
+    "100 Hz (-18 dB/oct)",
+    "150 Hz (-18 dB/oct)",
+];
+
+pub(crate) const SONY_XE744_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "xe744_disp_pattern",
+        label: "Display Pattern",
+        kind: PresetParamKind::ChoiceEnum {
+            options: XE744_DISP_PATTERN_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "xe744_sub_lpf",
+        label: "Subwoofer LPF",
+        kind: PresetParamKind::ChoiceEnum {
+            options: XE744_SUB_LPF_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "xe744_illum_dimmer",
+        label: "Amber / VFD Dimmer",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.25,
+            max: 1.0,
+            default: 0.92,
+            step: 0.01,
+            unit: "",
+        },
+    },
+];
+

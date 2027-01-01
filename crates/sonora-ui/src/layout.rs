@@ -215,6 +215,7 @@ mod tests {
                 "hw-seq-411",
                 "hw-sony-mhc-99es",
                 "technics-vfd",
+                "car-sony-xe744",
                 "car-pioneer-p99rs",
                 "car-sony-xr-c900",
                 "car-alpine-cda9887",

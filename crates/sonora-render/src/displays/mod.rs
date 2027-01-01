@@ -44,6 +44,7 @@ mod spectrogram_tests;
 #[cfg(test)]
 mod shader_lint_tests;
 pub mod up897_thermal;
+pub mod vfd_car_sony_xe744;
 pub mod vfd_kenwood_kdc;
 pub mod vfd_mhc_99es;
 pub mod vfd_se_9;
@@ -85,6 +86,10 @@ pub use pcb_kapton_flex::{
 pub use up897_thermal::{
     Up897AudioState, Up897ThermalController, Up897ThermalGeometry, Up897ThermalProvider,
     Up897ThermalUniform,
+};
+pub use vfd_car_sony_xe744::{
+    VfdCarSonyXe744Controller, VfdCarSonyXe744Geometry, VfdCarSonyXe744Provider,
+    VfdCarSonyXe744Uniform, Xe744AudioState,
 };
 pub use vfd_kenwood_kdc::{
     KenwoodKdcVfdDisplay, VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider,

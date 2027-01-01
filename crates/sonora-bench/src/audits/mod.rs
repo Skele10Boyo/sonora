@@ -19,6 +19,7 @@ pub mod str_d2020_audit;
 pub mod ta_e1000_audit;
 pub mod up897_audit;
 pub mod vectorscope_audit;
+pub mod xe744_audit;
 
 pub use av850_audit::render_av850_full_audit as render_av850_audit_pngs;
 pub use d1011s_audit::render_d1011s_full_audit as render_d1011s_audit_pngs;
@@ -27,6 +28,7 @@ pub use pcb_enig_audit::render_pcb_enig_full_audit as render_pcb_enig_audit_pngs
 pub use pcb_kapton_audit::render_pcb_kapton_full_audit as render_pcb_kapton_audit_pngs;
 pub use rolly_audit::render_rolly_full_audit as render_rolly_audit_pngs;
 pub use up897_audit::render_up897_full_audit as render_up897_audit_pngs;
+pub use xe744_audit::render_xe744_full_audit as render_xe744_audit_pngs;
 pub use bespoke_unit_audit::{
     render_all_bespoke_units_audit, BespokeAuditSpec, BESPOKE_AUDIT_SPECS,
 };

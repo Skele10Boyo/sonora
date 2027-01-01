@@ -23,6 +23,7 @@ pub enum SilentAuditCheck {
     SonyRollyOel,
     PcbEnigBus,
     PcbKaptonFlex,
+    CarSonyXe744Vfd,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -474,6 +475,31 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
         mock_params: &[("BioLite View", "24-Band + Cabin", 0.0), ("Illumination", "Emerald + Blue", 1.0 / 3.0), ("OLED Core", "0.45", 0.45)],
         silent_check: SilentAuditCheck::Cda9887BioLite,
         rng_seed: 0xCDA9_8870,
+    },
+    BespokeAuditSpec {
+        preset_id: "car-sony-xe744",
+        label: "1993 Sony XE-744",
+        out_dir: "artifacts/xe744_audit",
+        file_5k: "01_xe744_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_xe744_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_xe744_decals_and_left_keys.png",
+        file_crop_display: "04_crop_1to1_5k_xe744_vfd_and_rocker.png",
+        file_bare_5k: "05_xe744_bare_5k_5120x1440.png",
+        file_silent_1080: "06_xe744_silent_1080p.png",
+        audit_params: &[
+            ("disp_pattern", 0.0),
+            ("sub_lpf", 1.0),
+            ("illum_dimmer", 0.92),
+            ("preset_idx", 0.0),
+            ("sub_level", 0.78),
+        ],
+        mock_params: &[
+            ("Display Pattern", "BAR + PEAK HOLD", 0.0),
+            ("Subwoofer LPF", "70 Hz (-18 dB/oct)", 1.0 / 3.0),
+            ("Amber / VFD Dimmer", "0.92", 0.89),
+        ],
+        silent_check: SilentAuditCheck::CarSonyXe744Vfd,
+        rng_seed: 0x7440_1993,
     },
     BespokeAuditSpec {
         preset_id: "car-kenwood-kdc",

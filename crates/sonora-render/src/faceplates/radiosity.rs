@@ -161,6 +161,14 @@ pub fn compute_cavity_radiance_4zone(
             "technics-sh8066-touch" => mix3([0.14, 0.95, 0.78], [1.00, 0.38, 0.12], crest * 0.70),
             "sansui-se9-servo" => mix3([0.12, 0.84, 1.00], [0.92, 0.56, 0.38], crest * 0.55),
             "klark-dn60-rt60" => [1.00, 0.11, 0.07],
+            "car-sony-xe744" => {
+                let amber = accent_override.unwrap_or([1.000, 0.549, 0.102]);
+                if z == 0 {
+                    mix3([0.160, 0.960, 0.780], [1.000, 0.240, 0.100], 0.22 + 0.58 * crest)
+                } else {
+                    mix3([0.160, 0.960, 0.780], amber, 0.28 + 0.52 * crest)
+                }
+            }
             "car-pioneer-p99rs" => mix3([0.62, 0.84, 1.00], [0.92, 0.96, 1.00], crest * 0.45),
             "car-sony-xr-c900" => {
                 let accent = accent_override.unwrap_or([1.00, 0.62, 0.17]);
@@ -252,6 +260,7 @@ mod tests {
             "technics-sh8066-touch",
             "sansui-se9-servo",
             "klark-dn60-rt60",
+            "car-sony-xe744",
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",
@@ -295,6 +304,7 @@ mod tests {
             "technics-sh8066-touch",
             "sansui-se9-servo",
             "klark-dn60-rt60",
+            "car-sony-xe744",
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",

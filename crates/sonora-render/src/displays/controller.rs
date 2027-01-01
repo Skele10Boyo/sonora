@@ -217,6 +217,24 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel 9-band + SUB / LPF / EQ routing / pattern sync for bespoke `car-sony-xe744`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_sony_xe744_panel(
+        &mut self,
+        _disp_pattern: u8,
+        _sub_lpf: u8,
+        _illum_dimmer: f32,
+        _eq_routing: u8,
+        _preset_idx: u8,
+        _selected_band: u8,
+        _eq_9_db: [f32; 9],
+        _sub_level: f32,
+        _input_fader_norm: f32,
+        _pwr_att_mode: u8,
+        _memory_armed: bool,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel FL/illum/DSP/att/dimmer/volume sync for bespoke `car-kenwood-kdc`.
     #[allow(clippy::too_many_arguments)]
     fn sync_kenwood_kdc_panel(

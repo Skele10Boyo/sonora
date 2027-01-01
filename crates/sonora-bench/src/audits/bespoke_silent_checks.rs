@@ -462,6 +462,28 @@ pub(super) fn verify_silent_cutout_pixels(
                 }
             }
         }
+        SilentAuditCheck::CarSonyXe744Vfd => {
+            let gx = sonora_render::displays::vfd_car_sony_xe744::VfdCarSonyXe744Geometry::compute(vw, vh, false);
+            for rect in [gx.sub_rect, gx.bands_rect, gx.side_rect] {
+                let x0 = (vx0 + rect[0].round() as usize + 1).min(ws);
+                let x1 = (vx0 + (rect[0] + rect[2]).round() as usize).saturating_sub(1).min(ws);
+                let y0 = (vy0 + rect[1].round() as usize + 1).min(h as usize);
+                let y1 = (vy0 + (rect[1] + rect[3]).round() as usize).saturating_sub(1).min(h as usize);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if (g > 120 && b > 110 && g > r.saturating_add(24))
+                            || (r > 130 && g > 80 && b < 95)
+                            || (r > 140 && r > g.saturating_add(25) && r > b.saturating_add(30))
+                            || (r > 180 && g > 185 && b > 190)
+                        {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if bad > 0 {

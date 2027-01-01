@@ -7,16 +7,18 @@ use sonora_core::{
 use crate::params_a::*;
 #[allow(unused_imports)]
 use crate::params_b::*;
+#[allow(unused_imports)]
+use crate::params_c::*;
 
 pub(crate) const PRESET_CAR_SONY_XE744: PresetMetadata = PresetMetadata {
         id: "car-sony-xe744",
         title: "Sony XE-744 Synthesized EQ",
-        subtitle: "1-DIN Console Pod · 9-Band Cyan/Coral VFD · Amber Micro-Keys",
+        subtitle: "1993 1-DIN Synthesized Car EQ \u{00b7} 9-Band + SUB Cyan/Coral VFD \u{00b7} 70/100/150 Hz LPF & Amber Keys",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyXe744,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -29,7 +31,7 @@ pub(crate) const PRESET_CAR_SONY_XE744: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: SONY_XE744_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_SONY_XE90MK2: PresetMetadata = PresetMetadata {

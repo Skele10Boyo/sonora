@@ -92,12 +92,16 @@ pub(crate) struct BespokeAuditCliFlags {
     /// Render the 5K21 active/ghost, 1:1 Kyocera open-cavity ASIC wire-bond & COF die crop, Dual-Bay Kapton|ENIG-32 stack, F10 Strip, and silent zero-stop audit PNGs for Kapton-HN Flex Rig into artifacts/pcb_kapton_audit/.
     #[arg(long)]
     pub pcb_kapton_audit_renders: bool,
+
+    /// Render the 5K21 active modes, 1:1 amber keys/VFD/rocker crop, Dual-Bay xe744|xrc900 stack, F10 Strip, 390x844 mobile, and silent zero-stop audit PNGs for 1993 Sony XE-744 into artifacts/xe744_audit/.
+    #[arg(long)]
+    pub xe744_audit_renders: bool,
 }
 
 impl BespokeAuditCliFlags {
     pub(crate) fn run_if_requested(&self) -> Result<bool, String> {
         let mut ran = false;
-        let checks: [(bool, fn() -> Result<(), String>); 23] = [
+        let checks: [(bool, fn() -> Result<(), String>); 24] = [
             (self.ta_e2000_audit_renders, sonora_bench::render_ta_e2000_audit_pngs),
             (self.ta_n77es_audit_renders, sonora_bench::render_ta_n77es_audit_pngs),
             (self.str_d2020_audit_renders, sonora_bench::render_str_d2020_audit_pngs),
@@ -112,6 +116,7 @@ impl BespokeAuditCliFlags {
             (self.rolly_audit_renders, sonora_bench::render_rolly_audit_pngs),
             (self.pcb_enig_audit_renders, sonora_bench::render_pcb_enig_audit_pngs),
             (self.pcb_kapton_audit_renders, sonora_bench::render_pcb_kapton_audit_pngs),
+            (self.xe744_audit_renders, sonora_bench::render_xe744_audit_pngs),
             (self.seq_711_audit_renders, sonora_bench::render_seq_711_audit_pngs),
             (self.sh_8066_audit_renders, sonora_bench::render_sh_8066_audit_pngs),
             (self.se_9_audit_renders, sonora_bench::render_se_9_audit_pngs),
