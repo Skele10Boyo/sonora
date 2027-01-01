@@ -9,8 +9,6 @@ use sonora_core::{
 use crate::audio_gpu::AudioGroup0Resources;
 use crate::displays::DiegeticBounceLight;
 
-pub const WAVE01_W_STD: u32 = 1024;
-pub const WAVE01_H_STD: u32 = 256;
 pub const WAVE01_W_E2000: u32 = 1280;
 pub const WAVE01_H_E2000: u32 = 256;
 
@@ -20,11 +18,8 @@ const PEAK_DECAY_PER_SEC: f32 = 0.62;
 pub const BANDS_13_E2000_HZ: [f32; 13] = [
     40.0, 63.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 8000.0, 16000.0,
 ];
-pub const BANDS_9_D1011S_HZ: [f32; 9] = [
-    40.0, 80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 5000.0, 10000.0,
-];
 
-/// 16-byte-aligned uniform buffer shared by all 4 Wave 01 Sony multi-band VFD compute shaders.
+/// 16-byte-aligned uniform buffer for the Wave 01 Sony TA-E2000ESD VFD compute shader.
 /// Total size: 448 bytes (`28 x vec4`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -47,14 +42,6 @@ pub struct SonyWave01VfdUniform {
     pub rate_packed: [u32; 4],
     /// Packed single-byte VFD glyph codes (4 chars per u32, LE) for footer string (<= 48 chars).
     pub footer_packed: [[u32; 4]; 3],
-}
-
-fn pack_12(vals: &[f32; 12]) -> [[f32; 4]; 3] {
-    [
-        [fin0(vals[0]), fin0(vals[1]), fin0(vals[2]), fin0(vals[3])],
-        [fin0(vals[4]), fin0(vals[5]), fin0(vals[6]), fin0(vals[7])],
-        [fin0(vals[8]), fin0(vals[9]), fin0(vals[10]), fin0(vals[11])],
-    ]
 }
 
 fn pack_12_from_13(vals: &[f32; 13]) -> [[f32; 4]; 3] {
@@ -166,11 +153,10 @@ fn eval_total_eq_db(state: &DspChainState, freq_hz: f32) -> f32 {
     fin0(db).clamp(-12.0, 12.0)
 }
 
-/// Shared Wave 01 Sony multi-band VFD compute pipelines compiled once globally.
+/// Shared Wave 01 Sony TA-E2000ESD VFD compute pipeline compiled once globally.
 pub struct SonyVfdWave01Pipelines {
     bgl: wgpu::BindGroupLayout,
     pipe_e2000: wgpu::ComputePipeline,
-    pipe_d1011s: wgpu::ComputePipeline,
 }
 
 impl SonyVfdWave01Pipelines {
@@ -220,15 +206,11 @@ impl SonyVfdWave01Pipelines {
         Self {
             bgl,
             pipe_e2000: make("vfd_ta_e2000", include_str!("../shaders/vfd_ta_e2000.wgsl")),
-            pipe_d1011s: make("vfd_str_d1011s", include_str!("../shaders/vfd_str_d1011s.wgsl")),
         }
     }
 
     pub fn create_runtime(&self, device: &wgpu::Device, kind: HardwareDisplayKind) -> SonyVfdWave01Runtime {
-        let (width, height, label) = match kind {
-            HardwareDisplayKind::VfdTaE2000Esd => (WAVE01_W_E2000, WAVE01_H_E2000, "sonora_vfd_ta_e2000"),
-            _ => (WAVE01_W_STD, WAVE01_H_STD, "sonora_vfd_str_d1011s"),
-        };
+        let (width, height, label) = (WAVE01_W_E2000, WAVE01_H_E2000, "sonora_vfd_ta_e2000");
 
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -281,7 +263,6 @@ impl SonyVfdWave01Pipelines {
             levels: [0.0; 13],
             peaks: [0.0; 13],
             peak_timers: [0.0; 13],
-            eq_markers: [0.0; 12],
             eq_curve_32: [0.0; 32],
             para_nodes_3: [[0.2, 0.0, 0.85, 0.0], [0.5, 0.0, 0.85, 0.0], [0.8, 0.0, 0.85, 0.0]],
             dbfb_active: false,
@@ -350,22 +331,18 @@ impl SonyVfdWave01Pipelines {
         dt_sec: f32,
     ) {
         rt.update_uniform(queue, snap, dt_sec);
-        let pipe = match rt.kind {
-            HardwareDisplayKind::VfdTaE2000Esd => &self.pipe_e2000,
-            _ => &self.pipe_d1011s,
-        };
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("sonora_wave01_vfd_pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(pipe);
+        pass.set_pipeline(&self.pipe_e2000);
         pass.set_bind_group(0, &audio_group0.bind_group, &[]);
         pass.set_bind_group(1, &rt.bg, &[]);
         pass.dispatch_workgroups(rt.width.div_ceil(16), rt.height.div_ceil(16), 1);
     }
 }
 
-/// Active-only GPU display target + CPU ballistic/peak-hold state for one Wave 01 Sony unit.
+/// Active-only GPU display target + CPU ballistic/peak-hold state for the Wave 01 Sony TA-E2000ESD unit.
 pub struct SonyVfdWave01Runtime {
     pub kind: HardwareDisplayKind,
     pub width: u32,
@@ -377,7 +354,6 @@ pub struct SonyVfdWave01Runtime {
     levels: [f32; 13],
     peaks: [f32; 13],
     peak_timers: [f32; 13],
-    eq_markers: [f32; 12],
     eq_curve_32: [f32; 32],
     para_nodes_3: [[f32; 4]; 3],
     pub dbfb_active: bool,
@@ -419,10 +395,7 @@ impl SonyVfdWave01Runtime {
     }
 
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
-        let color = match self.kind {
-            HardwareDisplayKind::VfdTaE2000Esd => [1.00, 0.64, 0.22],
-            _ => [0.16, 0.92, 0.78],
-        };
+        let color = [1.00, 0.64, 0.22];
         DiegeticBounceLight {
             pos_radius: [0.0, 0.06, 0.16, 0.55],
             color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
@@ -443,9 +416,8 @@ impl SonyVfdWave01Runtime {
 
         let all_eq_zero = state.parametric_eq_l.iter().all(|b| b.gain_db.abs() < 1.0e-3)
             && state.graphic_eq_db.iter().all(|&g| g.abs() < 1.0e-3);
-        let is_e2000 = self.kind == HardwareDisplayKind::VfdTaE2000Esd;
 
-        if is_e2000 && state.dsp_bypass && all_eq_zero && !state.dbfb_enabled {
+        if state.dsp_bypass && all_eq_zero && !state.dbfb_enabled {
             self.eq_curve_32 = [0.0; 32];
         } else {
             for i in 0..32 {
@@ -453,17 +425,6 @@ impl SonyVfdWave01Runtime {
                 let hz = 20.0 * (1000.0_f32).powf(frac);
                 let db = eval_total_eq_db(state, hz);
                 self.eq_curve_32[i] = (fin0(db).clamp(-12.0, 12.0) / 12.0).clamp(-1.0, 1.0);
-            }
-        }
-
-        let centers: &[f32] = match self.kind {
-            HardwareDisplayKind::VfdStrD1011S => &BANDS_9_D1011S_HZ,
-            _ => &BANDS_13_E2000_HZ,
-        };
-        self.eq_markers = [0.0; 12];
-        if !is_e2000 {
-            for (i, &hz) in centers.iter().take(12).enumerate() {
-                self.eq_markers[i] = (eval_total_eq_db(state, hz) / 12.0).clamp(-1.0, 1.0);
             }
         }
 
@@ -490,11 +451,7 @@ impl SonyVfdWave01Runtime {
         } else {
             self.silence_sec = 0.0;
         }
-        let is_e2000 = self.kind == HardwareDisplayKind::VfdTaE2000Esd;
-        let centers: &[f32] = match self.kind {
-            HardwareDisplayKind::VfdStrD1011S => &BANDS_9_D1011S_HZ,
-            _ => &BANDS_13_E2000_HZ,
-        };
+        let centers: &[f32] = &BANDS_13_E2000_HZ;
         let n_bands = centers.len();
 
         let has_iso31 = crate::displays::controller::snapshot_has_iso31(snap);
@@ -589,20 +546,16 @@ impl SonyVfdWave01Runtime {
             self.treble_norm *= damp; if self.treble_norm < 1.0e-4 { self.treble_norm = 0.0; }
             self.bounce_energy *= damp; if self.bounce_energy < 1.0e-4 { self.bounce_energy = 0.0; }
         }
-        let eq_band_markers_12 = if is_e2000 {
+        let eq_band_markers_12 = [
             [
-                [
-                    fin0(self.levels[12]),
-                    fin0(self.peaks[12]),
-                    fin0(self.e2000_source_code),
-                    if self.e2000_air_hx { 1.0 } else { 0.0 },
-                ],
-                [0.0; 4],
-                [0.0; 4],
-            ]
-        } else {
-            pack_12(&self.eq_markers)
-        };
+                fin0(self.levels[12]),
+                fin0(self.peaks[12]),
+                fin0(self.e2000_source_code),
+                if self.e2000_air_hx { 1.0 } else { 0.0 },
+            ],
+            [0.0; 4],
+            [0.0; 4],
+        ];
         let sr_hz = if snap.stream_sample_rate_hz >= 8_000 {
             snap.stream_sample_rate_hz
         } else {

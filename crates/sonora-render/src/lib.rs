@@ -49,6 +49,9 @@ pub use faceplates::{
     faceplate_str_av850::{
         SonyStrAv850Faceplate, SonyStrAv850Layout, SonyStrAv850State, SonyStrAv850Uniform,
     },
+    faceplate_str_d1011s::{
+        SonyStrD1011SFaceplate, SonyStrD1011SLayout, SonyStrD1011SState, SonyStrD1011SUniform,
+    },
     faceplate_ta_e9000::{
         SonyTaE9000Faceplate, TaE9000Layout, TaE9000State, TaE9000Uniform,
     },
@@ -107,6 +110,7 @@ pub use displays::{
     VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform,
     VfdSonyXrC900Controller, VfdSonyXrC900Geometry, VfdSonyXrC900Provider, VfdSonyXrC900Uniform,
     VfdStrAv850Controller, VfdStrAv850Geometry, VfdStrAv850Provider, VfdStrAv850Uniform,
+    VfdStrD1011SController, VfdStrD1011SGeometry, VfdStrD1011SProvider, VfdStrD1011SUniform,
     VfdStrD2020Controller, VfdStrD2020Geometry, VfdStrD2020Provider, VfdStrD2020Uniform,
     VfdTaE9000Geometry, VfdTaE9000Provider, VfdTaE9000Uniform,
     VfdTechnicsGe90Controller, VfdTechnicsGe90Geometry, VfdTechnicsGe90Provider,

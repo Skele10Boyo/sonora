@@ -132,3 +132,67 @@ fn dual_bay_sony_av850_and_seq411_5k_zero_vram_leak() {
     assert_eq!(renderer.vram.total_bytes(), single_vram);
 }
 
+#[test]
+fn dual_bay_sony_d1011s_and_d2020_5k_zero_vram_leak() {
+    assert_eq!(
+        sonora_presets::default_companion_preset_id("hw-sony-str-d1011s"),
+        "hw-str-d2020"
+    );
+    let mut renderer = SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)
+        .expect("headless renderer");
+    let d1011s = find_preset_by_id("hw-sony-str-d1011s").expect("hw-sony-str-d1011s");
+    let d2020 = find_preset_by_id("hw-str-d2020").expect("hw-str-d2020");
+    let cam = TripodOrbitCamera::new(d1011s.tripod, d1011s.bounds);
+    let snap = AudioFrameSnapshot::default();
+    let tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("dual_bay_d1011s_5k_test_out"),
+        size: wgpu::Extent3d {
+            width: 5120,
+            height: 1440,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let out_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+    renderer.top_bar_inset_px = 48.0;
+    renderer.load_preset(d1011s).expect("load hw-sony-str-d1011s");
+    let tel_single = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    let single_vram = tel_single.resident_vram_bytes;
+    assert!(renderer.vram.active_preset_bytes <= MAX_PRESET_VRAM_BYTES);
+    assert!(single_vram <= MAX_RESIDENT_VRAM_BYTES);
+
+    renderer.set_dual_bay_enabled(true);
+    renderer.set_right_presentation_mode(PresentationMode::FrontFaceplate2D);
+    renderer.load_right_preset(d2020).expect("load hw-str-d2020 right");
+    let tel_dual = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert!(
+        tel_dual.resident_vram_bytes <= MAX_RESIDENT_VRAM_BYTES,
+        "dual VRAM {} > max {} (single={}, shared={}, preset={}, post={}, decal_live={})",
+        tel_dual.resident_vram_bytes,
+        MAX_RESIDENT_VRAM_BYTES,
+        single_vram,
+        renderer.vram.shared_bytes,
+        renderer.vram.active_preset_bytes,
+        renderer.vram.post_target_bytes,
+        renderer.decal_cache.live_count(),
+    );
+    // STR-D1011S (2 decals) + STR-D2020 (2 decals) share sony_wordmark_chrome.png -> 3 live.
+    assert_eq!(renderer.decal_cache.live_count(), 3);
+
+    renderer.set_dual_bay_enabled(false);
+    let tel_after = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert_eq!(
+        tel_after.resident_vram_bytes, single_vram,
+        "Dual-Bay hw-sony-str-d1011s|hw-str-d2020 leaked VRAM"
+    );
+    assert_eq!(renderer.vram.total_bytes(), single_vram);
+}
+

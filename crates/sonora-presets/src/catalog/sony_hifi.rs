@@ -133,12 +133,12 @@ pub(crate) const PRESET_HW_TA_E2000: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_HW_SONY_STR_D1011S: PresetMetadata = PresetMetadata {
         id: "hw-sony-str-d1011s",
         title: "Sony STR-D1011S Receiver",
-        subtitle: "1993 Charcoal Hi-Fi · 9-Band VFD · DBFB & Pro Logic Readout",
+        subtitle: "1993 Rounded Charcoal Hi-Fi \u{00b7} 9-Band VFD \u{00b7} Dolby Pro-Logic & DBFB Readout",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdStrD1011S,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -151,7 +151,7 @@ pub(crate) const PRESET_HW_SONY_STR_D1011S: PresetMetadata = PresetMetadata {
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: STR_D1011S_PARAMS,
     };
 
 pub(crate) const PRESET_HW_STR_AV850: PresetMetadata = PresetMetadata {

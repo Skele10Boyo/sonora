@@ -305,3 +305,26 @@ fn pass_g2_str_av850_wgsl_has_zero_reserved_word_bindings() {
     }
 }
 
+const PASS_G3_STR_D1011S_SHADERS: [(&str, &str); 2] = [
+    ("vfd_str_d1011s.wgsl", include_str!("../shaders/vfd_str_d1011s.wgsl")),
+    ("faceplate_str_d1011s.wgsl", include_str!("../shaders/faceplate_str_d1011s.wgsl")),
+];
+
+#[test]
+fn pass_g3_str_d1011s_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_G3_STR_D1011S_SHADERS);
+    const EXTRA_RESERVED: &[&str] = &["active", "meta", "target", "filter", "mod"];
+    for &(name, src) in &PASS_G3_STR_D1011S_SHADERS {
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !EXTRA_RESERVED.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}
+

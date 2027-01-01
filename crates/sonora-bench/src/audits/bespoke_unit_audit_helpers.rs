@@ -108,6 +108,28 @@ pub(super) fn verify_silent_cutout_pixels(
                 }
             }
         }
+        SilentAuditCheck::StrD1011SVfd => {
+            let gv = sonora_render::displays::vfd_str_d1011s::VfdStrD1011SGeometry::compute(vw, vh, false);
+            for rect in [gv.z1_rect, gv.z2_rect] {
+                let x0 = (vx0 + rect[0].round() as usize + 1).min(ws);
+                let x1 = (vx0 + (rect[0] + rect[2]).round() as usize).saturating_sub(1).min(ws);
+                let y0 = (vy0 + rect[1].round() as usize + 1).min(h as usize);
+                let y1 = (vy0 + (rect[1] + rect[3]).round() as usize).saturating_sub(1).min(h as usize);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if (r > 180 && g > 115 && b < 110)
+                            || (r > 210 && g > 185)
+                            || (g > 155 && b > 145 && g > r.saturating_add(40))
+                            || (r > 185 && g < 110 && b < 95)
+                        {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+        }
         SilentAuditCheck::StrAv850Vfd => {
             let gv = sonora_render::displays::vfd_str_av850::VfdStrAv850Geometry::compute(vw, vh, false);
             for rect in [gv.z1_rect, gv.z2_rect, gv.z3_rect] {

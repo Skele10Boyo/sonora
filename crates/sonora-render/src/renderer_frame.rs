@@ -304,8 +304,9 @@ impl SonoraRenderer {
             match self.active_display {
                 HardwareDisplayKind::None
                 | HardwareDisplayKind::VfdStrD2020
-                | HardwareDisplayKind::VfdStrAv850 => {}
-                HardwareDisplayKind::VfdTaE2000Esd | HardwareDisplayKind::VfdStrD1011S => {
+                | HardwareDisplayKind::VfdStrAv850
+                | HardwareDisplayKind::VfdStrD1011S => {}
+                HardwareDisplayKind::VfdTaE2000Esd => {
                     if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
                         if wv_rt.kind == HardwareDisplayKind::VfdTaE2000Esd {
                             if let Some((src_code, air_hx)) = self

@@ -159,7 +159,7 @@ pub enum HardwareDisplayKind {
 
 impl HardwareDisplayKind {
     pub const fn is_sony_wave01(self) -> bool {
-        matches!(self, Self::VfdTaE2000Esd | Self::VfdStrD1011S)
+        matches!(self, Self::VfdTaE2000Esd)
     }
 
     pub const fn is_wave02_vfd(self) -> bool {

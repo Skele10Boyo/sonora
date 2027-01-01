@@ -312,6 +312,7 @@ pub fn preset_faceplate_profile(preset: &PresetMetadata) -> (FaceplateFamily, Fa
 pub fn default_companion_preset_id(left_id: &str) -> &'static str {
     match left_id {
         "hw-str-d2020" => "hw-seq-711",
+        "hw-sony-str-d1011s" => "hw-str-d2020",
         "hw-str-av850" => "hw-seq-411",
         "hw-ta-e1000" => "hw-seq-333",
         "hw-ta-e2000" => "hw-ta-n77",
@@ -612,12 +613,13 @@ mod tests {
         let actual: Vec<&str> = PRESET_CATALOG.iter().map(|p| p.id).collect();
         assert_eq!(actual.as_slice(), &expected);
         assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count(), 40);
-        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 17);
+        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 18);
     }
 
     #[test]
     fn default_companion_preset_pairs_matched_units_cleanly() {
         assert_eq!(default_companion_preset_id("hw-str-d2020"), "hw-seq-711");
+        assert_eq!(default_companion_preset_id("hw-sony-str-d1011s"), "hw-str-d2020");
         assert_eq!(default_companion_preset_id("hw-str-av850"), "hw-seq-411");
         assert_eq!(default_companion_preset_id("hw-ta-e1000"), "hw-seq-333");
         assert_eq!(default_companion_preset_id("hw-ta-e2000"), "hw-ta-n77");

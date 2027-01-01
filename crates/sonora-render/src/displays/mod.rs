@@ -48,6 +48,7 @@ pub mod vfd_seq_711;
 pub mod vfd_sh_8066;
 pub mod vfd_sony_xrc900;
 pub mod vfd_str_av850;
+pub mod vfd_str_d1011s;
 pub mod vfd_str_d2020;
 pub mod vfd_str_d2020_dsp;
 pub mod vfd_ta_e1000;
@@ -82,6 +83,9 @@ pub use vfd_sony_xrc900::{
 };
 pub use vfd_str_av850::{
     VfdStrAv850Controller, VfdStrAv850Geometry, VfdStrAv850Provider, VfdStrAv850Uniform,
+};
+pub use vfd_str_d1011s::{
+    VfdStrD1011SController, VfdStrD1011SGeometry, VfdStrD1011SProvider, VfdStrD1011SUniform,
 };
 pub use vfd_str_d2020::{
     VfdStrD2020Controller, VfdStrD2020Geometry, VfdStrD2020Provider, VfdStrD2020Uniform,

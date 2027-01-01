@@ -185,3 +185,46 @@ pub(crate) const STR_AV850_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const D1011S_PRO_LOGIC_OPTS: &[&str] = &[
+    "2CH STEREO",
+    "PRO LOGIC NORMAL",
+    "PRO LOGIC WIDE",
+    "PRO LOGIC PHANTOM",
+    "3CH LOGIC",
+    "HALL",
+    "THEATER",
+];
+
+pub(crate) const STR_D1011S_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "d1011s_pro_logic",
+        label: "Pro-Logic Mode",
+        kind: PresetParamKind::ChoiceEnum {
+            options: D1011S_PRO_LOGIC_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "d1011s_dbfb_level",
+        label: "DBFB Contour",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.50,
+            step: 0.05,
+            unit: "",
+        },
+    },
+    PresetParamDescriptor {
+        id: "d1011s_vfd_dimmer",
+        label: "VFD Dimmer",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.25,
+            max: 1.0,
+            default: 0.92,
+            step: 0.01,
+            unit: "",
+        },
+    },
+];
+

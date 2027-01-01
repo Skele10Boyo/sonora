@@ -5,6 +5,7 @@ pub mod faceplate_seq_333;
 pub mod faceplate_seq_411;
 pub mod faceplate_sony_xrc900;
 pub mod faceplate_str_av850;
+pub mod faceplate_str_d1011s;
 pub mod faceplate_str_d2020;
 pub mod faceplate_ta_e1000;
 pub mod faceplate_ta_e9000;
@@ -51,7 +52,8 @@ pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
 pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
     matches!(
         preset_id,
-        "hw-str-av850"
+        "hw-sony-str-d1011s"
+            | "hw-str-av850"
             | "hw-str-d2020"
             | "hw-ta-e1000"
             | "hw-ta-e2000"
@@ -81,6 +83,14 @@ pub fn create_bespoke_faceplate(
     materials: &Arc<OpticalMaterialPack>,
 ) -> Option<Box<dyn BespokeFaceplate>> {
     match preset_id {
+        "hw-sony-str-d1011s" => Some(Box::new(
+            faceplate_str_d1011s::SonyStrD1011SFaceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "hw-str-av850" => Some(Box::new(
             faceplate_str_av850::SonyStrAv850Faceplate::new_with_cache(
                 device,
@@ -501,8 +511,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_seventeen_bespoke_units() {
+    fn registry_covers_all_eighteen_bespoke_units() {
         for id in [
+            "hw-sony-str-d1011s",
             "hw-str-av850",
             "hw-str-d2020",
             "hw-ta-e1000",

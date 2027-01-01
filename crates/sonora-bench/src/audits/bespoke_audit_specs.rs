@@ -16,6 +16,7 @@ pub enum SilentAuditCheck {
     TaE9000Vfd,
     StrD2020Vfd,
     StrAv850Vfd,
+    StrD1011SVfd,
     Ge90Vfd,
 }
 
@@ -37,6 +38,33 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "hw-sony-str-d1011s",
+        label: "Sony STR-D1011S",
+        out_dir: "artifacts/str_d1011s_audit",
+        file_5k: "01_str_d1011s_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_str_d1011s_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_str_d1011s_header_and_knobs.png",
+        file_crop_display: "04_crop_1to1_5k_str_d1011s_9band_prologic_vfd.png",
+        file_bare_5k: "05_str_d1011s_bare_5k_5120x1440.png",
+        file_silent_1080: "06_str_d1011s_silent_1080p.png",
+        audit_params: &[
+            ("input_idx", 3.0),
+            ("pro_logic_mode", 1.0),
+            ("dbfb_mode", 2.0),
+            ("dbfb_level", 0.65),
+            ("bass_db", 4.0),
+            ("treble_db", 2.0),
+            ("volume_norm", 0.72),
+        ],
+        mock_params: &[
+            ("Pro-Logic Mode", "PRO LOGIC NORMAL", 1.0 / 6.0),
+            ("DBFB Contour", "0.50", 0.50),
+            ("VFD Dimmer", "92%", 0.893),
+        ],
+        silent_check: SilentAuditCheck::StrD1011SVfd,
+        rng_seed: 0xD101_1993,
+    },
     BespokeAuditSpec {
         preset_id: "hw-str-av850",
         label: "Sony STR-AV850",
