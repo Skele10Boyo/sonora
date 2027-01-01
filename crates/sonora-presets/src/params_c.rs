@@ -144,3 +144,44 @@ pub(crate) const TECHNICS_GE90_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+
+pub(crate) const AV850_SURROUND_OPTS: &[&str] = &[
+    "STEREO DIRECT",
+    "DOLBY SURROUND",
+    "HALL",
+    "SIMULATED",
+];
+
+pub(crate) const STR_AV850_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "av850_surround_mode",
+        label: "Surround Mode",
+        kind: PresetParamKind::ChoiceEnum {
+            options: AV850_SURROUND_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "av850_dbfb_boost",
+        label: "DBFB Boost",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.55,
+            step: 0.05,
+            unit: "",
+        },
+    },
+    PresetParamDescriptor {
+        id: "av850_vfd_dimmer",
+        label: "VFD Dimmer",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.25,
+            max: 1.0,
+            default: 0.92,
+            step: 0.01,
+            unit: "",
+        },
+    },
+];
+

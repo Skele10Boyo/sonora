@@ -219,6 +219,7 @@ use super::*;
                 "hw-str-d2020"
                     | "hw-ta-e1000"
                     | "hw-ta-e2000"
+                    | "hw-str-av850"
                     | "hw-seq-333"
                     | "hw-seq-711"
                     | "hw-seq-411"
@@ -258,8 +259,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 16);
-        assert_eq!(false_count, 76);
+        assert_eq!(true_count, 17);
+        assert_eq!(false_count, 75);
     }
 
     #[test]

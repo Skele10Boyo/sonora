@@ -106,7 +106,12 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         return "W00";
     };
     let dk = p.display_kind;
-    if dk.is_sony_wave01() || dk == HardwareDisplayKind::VfdTaE1000Esd {
+    if dk.is_sony_wave01()
+        || matches!(
+            dk,
+            HardwareDisplayKind::VfdTaE1000Esd | HardwareDisplayKind::VfdStrAv850
+        )
+    {
         "W01"
     } else if dk.is_wave02_vfd()
         || matches!(

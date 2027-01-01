@@ -157,12 +157,12 @@ pub(crate) const PRESET_HW_SONY_STR_D1011S: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_HW_STR_AV850: PresetMetadata = PresetMetadata {
         id: "hw-str-av850",
         title: "Sony STR-AV850 Receiver",
-        subtitle: "1987 Architectural Grid · 7-Band VFD · Legato Linear Ladder",
+        subtitle: "1987 Architectural Grid \u{00b7} 7-Band VFD & 22-Step Legato Linear Ladder \u{00b7} Electronic Rocker",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdStrAv850,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -175,7 +175,7 @@ pub(crate) const PRESET_HW_STR_AV850: PresetMetadata = PresetMetadata {
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: STR_AV850_PARAMS,
     };
 
 pub(crate) const PRESET_HW_SEQ_333: PresetMetadata = PresetMetadata {

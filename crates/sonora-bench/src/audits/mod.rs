@@ -1,3 +1,4 @@
+pub mod av850_audit;
 pub mod bespoke_audit_specs;
 pub mod bespoke_unit_audit;
 pub mod bespoke_unit_audit_helpers;
@@ -12,6 +13,7 @@ pub mod str_d2020_audit;
 pub mod ta_e1000_audit;
 pub mod vectorscope_audit;
 
+pub use av850_audit::render_av850_full_audit as render_av850_audit_pngs;
 pub use bespoke_unit_audit::{
     render_all_bespoke_units_audit, BespokeAuditSpec, BESPOKE_AUDIT_SPECS,
 };

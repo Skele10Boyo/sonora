@@ -281,3 +281,27 @@ const PASS_G1_TECHNICS_GE90_SHADERS: [(&str, &str); 2] = [
 fn pass_g1_technics_ge90_wgsl_has_zero_reserved_word_bindings() {
     assert_no_reserved_word_bindings(&PASS_G1_TECHNICS_GE90_SHADERS);
 }
+
+const PASS_G2_STR_AV850_SHADERS: [(&str, &str); 2] = [
+    ("vfd_str_av850.wgsl", include_str!("../shaders/vfd_str_av850.wgsl")),
+    ("faceplate_str_av850.wgsl", include_str!("../shaders/faceplate_str_av850.wgsl")),
+];
+
+#[test]
+fn pass_g2_str_av850_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_G2_STR_AV850_SHADERS);
+    const EXTRA_RESERVED: &[&str] = &["active", "meta", "target", "filter", "mod"];
+    for &(name, src) in &PASS_G2_STR_AV850_SHADERS {
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !EXTRA_RESERVED.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}
+

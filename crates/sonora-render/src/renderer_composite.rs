@@ -179,6 +179,7 @@ impl SonoraRenderer {
                         dt_sec: dt,
                         snap,
                         cavity_radiance: right_cavity_radiance,
+                        input_gain_norm: self.input_gain_norm,
                         controller: ctrl_opt,
                     };
                     let _ = fp.sync_and_prepare(&mut prep_ctx);

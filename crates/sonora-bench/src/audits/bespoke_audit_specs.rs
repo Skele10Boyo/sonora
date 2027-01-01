@@ -15,6 +15,7 @@ pub enum SilentAuditCheck {
     TaE2000Vfd,
     TaE9000Vfd,
     StrD2020Vfd,
+    StrAv850Vfd,
     Ge90Vfd,
 }
 
@@ -36,6 +37,30 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "hw-str-av850",
+        label: "Sony STR-AV850",
+        out_dir: "artifacts/str_av850_audit",
+        file_5k: "01_str_av850_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_str_av850_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_str_av850_header_and_grid.png",
+        file_crop_display: "04_crop_1to1_5k_str_av850_3zone_vfd.png",
+        file_bare_5k: "05_str_av850_bare_5k_5120x1440.png",
+        file_silent_1080: "06_str_av850_silent_1080p.png",
+        audit_params: &[
+            ("input_idx", 7.0),
+            ("tuner_preset_idx", 2.0),
+            ("dbfb_on", 1.0),
+            ("surr_mode", 1.0),
+        ],
+        mock_params: &[
+            ("Surround Mode", "DOLBY SURROUND", 1.0 / 3.0),
+            ("DBFB Boost", "0.55", 0.55),
+            ("VFD Dimmer", "92%", 0.893),
+        ],
+        silent_check: SilentAuditCheck::StrAv850Vfd,
+        rng_seed: 0xA850_1987,
+    },
     BespokeAuditSpec {
         preset_id: "hw-str-d2020",
         label: "Sony STR-D2020",

@@ -105,6 +105,13 @@ pub fn compute_cavity_radiance_4zone(
         let intensity = (energy * gain).clamp(0.0, 1.0);
         let crest = ((energy - 0.68) / 0.32).clamp(0.0, 1.0);
         let rgb = match preset_id {
+            "hw-str-av850" => {
+                if z < 2 {
+                    mix3([0.188, 0.941, 0.816], [1.000, 0.240, 0.122], 0.18 + 0.56 * crest)
+                } else {
+                    mix3([0.188, 0.941, 0.816], [1.000, 0.240, 0.122], 0.26 + 0.52 * crest)
+                }
+            }
             "hw-str-d2020" => {
                 if z < 2 {
                     mix3([0.306, 0.949, 0.894], [1.000, 0.690, 0.251], 0.20 + 0.50 * crest)
@@ -188,6 +195,7 @@ mod tests {
     fn cavity_radiance_is_strictly_zero_in_silence_and_spatially_tracks_bands() {
         let silent = AudioFrameSnapshot::default();
         let all_ids = [
+            "hw-str-av850",
             "hw-str-d2020",
             "hw-ta-e1000",
             "hw-ta-e2000",
@@ -225,6 +233,7 @@ mod tests {
         }
 
         for id in [
+            "hw-str-av850",
             "hw-str-d2020",
             "hw-ta-e1000",
             "hw-ta-e2000",

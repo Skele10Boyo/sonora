@@ -223,6 +223,7 @@ impl SonoraRenderer {
                     dt_sec: dt,
                     snap,
                     cavity_radiance,
+                    input_gain_norm: self.input_gain_norm,
                     controller: self.active_controller.as_deref_mut(),
                 };
                 let sd = fp.sync_and_prepare(&mut prep_ctx);
@@ -301,10 +302,10 @@ impl SonoraRenderer {
         // 1b. Legacy Waves 01-10 hardware display & sanctuary compute kernels
         if self.active_controller.is_none() {
             match self.active_display {
-                HardwareDisplayKind::None | HardwareDisplayKind::VfdStrD2020 => {}
-                HardwareDisplayKind::VfdTaE2000Esd
-                | HardwareDisplayKind::VfdStrD1011S
-                | HardwareDisplayKind::VfdStrAv850 => {
+                HardwareDisplayKind::None
+                | HardwareDisplayKind::VfdStrD2020
+                | HardwareDisplayKind::VfdStrAv850 => {}
+                HardwareDisplayKind::VfdTaE2000Esd | HardwareDisplayKind::VfdStrD1011S => {
                     if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
                         if wv_rt.kind == HardwareDisplayKind::VfdTaE2000Esd {
                             if let Some((src_code, air_hx)) = self

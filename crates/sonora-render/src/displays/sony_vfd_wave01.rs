@@ -23,7 +23,6 @@ pub const BANDS_13_E2000_HZ: [f32; 13] = [
 pub const BANDS_9_D1011S_HZ: [f32; 9] = [
     40.0, 80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 5000.0, 10000.0,
 ];
-pub const BANDS_7_AV850_HZ: [f32; 7] = [63.0, 160.0, 400.0, 1000.0, 2500.0, 6300.0, 16000.0];
 
 /// 16-byte-aligned uniform buffer shared by all 4 Wave 01 Sony multi-band VFD compute shaders.
 /// Total size: 448 bytes (`28 x vec4`).
@@ -172,7 +171,6 @@ pub struct SonyVfdWave01Pipelines {
     bgl: wgpu::BindGroupLayout,
     pipe_e2000: wgpu::ComputePipeline,
     pipe_d1011s: wgpu::ComputePipeline,
-    pipe_av850: wgpu::ComputePipeline,
 }
 
 impl SonyVfdWave01Pipelines {
@@ -223,15 +221,13 @@ impl SonyVfdWave01Pipelines {
             bgl,
             pipe_e2000: make("vfd_ta_e2000", include_str!("../shaders/vfd_ta_e2000.wgsl")),
             pipe_d1011s: make("vfd_str_d1011s", include_str!("../shaders/vfd_str_d1011s.wgsl")),
-            pipe_av850: make("vfd_str_av850", include_str!("../shaders/vfd_str_av850.wgsl")),
         }
     }
 
     pub fn create_runtime(&self, device: &wgpu::Device, kind: HardwareDisplayKind) -> SonyVfdWave01Runtime {
         let (width, height, label) = match kind {
             HardwareDisplayKind::VfdTaE2000Esd => (WAVE01_W_E2000, WAVE01_H_E2000, "sonora_vfd_ta_e2000"),
-            HardwareDisplayKind::VfdStrD1011S => (WAVE01_W_STD, WAVE01_H_STD, "sonora_vfd_str_d1011s"),
-            _ => (WAVE01_W_STD, WAVE01_H_STD, "sonora_vfd_str_av850"),
+            _ => (WAVE01_W_STD, WAVE01_H_STD, "sonora_vfd_str_d1011s"),
         };
 
         let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -356,8 +352,7 @@ impl SonyVfdWave01Pipelines {
         rt.update_uniform(queue, snap, dt_sec);
         let pipe = match rt.kind {
             HardwareDisplayKind::VfdTaE2000Esd => &self.pipe_e2000,
-            HardwareDisplayKind::VfdStrD1011S => &self.pipe_d1011s,
-            _ => &self.pipe_av850,
+            _ => &self.pipe_d1011s,
         };
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("sonora_wave01_vfd_pass"),
@@ -463,7 +458,6 @@ impl SonyVfdWave01Runtime {
 
         let centers: &[f32] = match self.kind {
             HardwareDisplayKind::VfdStrD1011S => &BANDS_9_D1011S_HZ,
-            HardwareDisplayKind::VfdStrAv850 => &BANDS_7_AV850_HZ,
             _ => &BANDS_13_E2000_HZ,
         };
         self.eq_markers = [0.0; 12];
@@ -498,9 +492,7 @@ impl SonyVfdWave01Runtime {
         }
         let is_e2000 = self.kind == HardwareDisplayKind::VfdTaE2000Esd;
         let centers: &[f32] = match self.kind {
-            HardwareDisplayKind::VfdTaE2000Esd => &BANDS_13_E2000_HZ,
             HardwareDisplayKind::VfdStrD1011S => &BANDS_9_D1011S_HZ,
-            HardwareDisplayKind::VfdStrAv850 => &BANDS_7_AV850_HZ,
             _ => &BANDS_13_E2000_HZ,
         };
         let n_bands = centers.len();

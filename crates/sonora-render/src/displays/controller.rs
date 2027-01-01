@@ -303,6 +303,28 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel architectural grid / Quartz tuner / DBFB / Legato Linear sync for `hw-str-av850`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_str_av850_panel(
+        &mut self,
+        _input_idx: u8,
+        _surr_mode: u8,
+        _dbfb_on: bool,
+        _dbfb_boost: f32,
+        _vfd_dimmer: f32,
+        _muted: bool,
+        _volume_norm: f32,
+        _speakers_a: bool,
+        _speakers_b: bool,
+        _bass_db: i8,
+        _treble_db: i8,
+        _tuner_is_am: bool,
+        _tuner_preset_idx: u8,
+        _tuner_freq_khz: u32,
+        _memory_armed: bool,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()
@@ -586,9 +608,9 @@ pub(crate) fn build_default_controller_registry(
         NdspWave15Provider, OelPioneerP99RsProvider, RtaWave11Provider, RtaWave12Provider,
         ScopeProvider, ScopesWave13Provider, ScopesWave14Provider, SpectrogramProvider,
         VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider,
-        VfdSeq711Provider, VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrD2020Provider,
-        VfdTaE1000Provider, VfdTaE9000Provider, VfdTechnicsGe90Provider, VuTaN77EsProvider,
-        Wave16FlagshipProvider,
+        VfdSeq711Provider, VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrAv850Provider,
+        VfdStrD2020Provider, VfdTaE1000Provider, VfdTaE9000Provider, VfdTechnicsGe90Provider,
+        VuTaN77EsProvider, Wave16FlagshipProvider,
     };
     let mut reg = DisplayControllerRegistry::new();
     reg.register(RtaWave11Provider::new(device, audio_group0));
@@ -601,6 +623,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(crate::controllers::Wave21VoxelPcbProvider::new(device, audio_group0));
     reg.register(crate::controllers::Wave22CausticNatureProvider::new(device, audio_group0));
     reg.register(VuTaN77EsProvider::new(device, audio_group0, materials));
+    reg.register(VfdStrAv850Provider::new(device, audio_group0));
     reg.register(VfdStrD2020Provider::new(device, audio_group0));
     reg.register(VfdSeq333Provider::new(device, audio_group0));
     reg.register(VfdSeq411Provider::new(device, audio_group0));
