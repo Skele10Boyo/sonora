@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn bespoke_faceplate_pill_unlocks_only_thirteen_bespoke_units() {
+    fn bespoke_faceplate_pill_unlocks_only_fourteen_bespoke_units() {
         let unlocked: Vec<&str> = PRESET_CATALOG
             .iter()
             .filter(|p| p.has_bespoke_faceplate)
@@ -205,6 +205,7 @@ mod tests {
         assert_eq!(
             unlocked,
             vec![
+                "hw-str-d2020",
                 "hw-ta-e1000",
                 "hw-ta-e2000",
                 "hw-seq-333",

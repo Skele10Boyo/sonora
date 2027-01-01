@@ -34,3 +34,38 @@ pub(crate) const TA_E1000ESD_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+
+pub(crate) const STR_D2020_DIMMER_OPTS: &[&str] = &["100%", "72%", "48%"];
+
+pub(crate) const STR_D2020_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "d2020_phosphor_gain",
+        label: "VFD Phosphor Gain",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.45,
+            max: 1.65,
+            default: 1.00,
+            step: 0.05,
+            unit: "x",
+        },
+    },
+    PresetParamDescriptor {
+        id: "d2020_dbfb_contour",
+        label: "DBFB Contour",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 12.0,
+            default: 6.0,
+            step: 0.5,
+            unit: "dB",
+        },
+    },
+    PresetParamDescriptor {
+        id: "d2020_dimmer",
+        label: "Dimmer",
+        kind: PresetParamKind::ChoiceEnum {
+            options: STR_D2020_DIMMER_OPTS,
+            default_index: 0,
+        },
+    },
+];

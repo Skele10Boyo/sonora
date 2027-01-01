@@ -597,3 +597,44 @@ fn dual_bay_ta_e1000_and_seq333_5k_zero_vram_leak() {
     assert_eq!(renderer.vram.total_bytes(), single_vram);
 }
 
+#[test]
+fn dual_bay_str_d2020_and_seq711_5k_zero_vram_leak() {
+    assert_eq!(sonora_presets::default_companion_preset_id("hw-str-d2020"), "hw-seq-711");
+    let mut renderer = SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)
+        .expect("headless renderer");
+    let d2k = find_preset_by_id("hw-str-d2020").expect("hw-str-d2020");
+    let s711 = find_preset_by_id("hw-seq-711").expect("hw-seq-711");
+    let cam = TripodOrbitCamera::new(d2k.tripod, d2k.bounds);
+    let snap = AudioFrameSnapshot::default();
+    let tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("dual_bay_d2020_test_out"),
+        size: wgpu::Extent3d { width: 5120, height: 1440, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[], texture_binding_view_dimension: None,
+    });
+    let out_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+    renderer.top_bar_inset_px = 48.0;
+    renderer.load_preset(d2k).expect("load hw-str-d2020");
+    let tel_single = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    let single_vram = tel_single.resident_vram_bytes;
+    assert!(renderer.vram.active_preset_bytes <= MAX_PRESET_VRAM_BYTES);
+    assert!(single_vram <= MAX_RESIDENT_VRAM_BYTES);
+
+    renderer.set_dual_bay_enabled(true);
+    renderer.set_right_presentation_mode(PresentationMode::FrontFaceplate2D);
+    renderer.load_right_preset(s711).expect("load hw-seq-711 right");
+    let tel_dual = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert!(tel_dual.resident_vram_bytes <= MAX_RESIDENT_VRAM_BYTES);
+    // STR-D2020 (2 decals) + SEQ-711 (2 decals) share SONY chrome wordmark -> exactly 3 live!
+    assert_eq!(renderer.decal_cache.live_count(), 3);
+
+    renderer.set_dual_bay_enabled(false);
+    let tel_after = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert_eq!(tel_after.resident_vram_bytes, single_vram, "Dual-Bay str_d2020|seq711 leaked VRAM");
+    assert_eq!(renderer.vram.total_bytes(), single_vram);
+}
+

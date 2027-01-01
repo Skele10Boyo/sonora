@@ -251,3 +251,13 @@ const PASS_F3_TA_E1000_SHADERS: [(&str, &str); 2] = [
 fn pass_f3_ta_e1000_wgsl_has_zero_reserved_word_bindings() {
     assert_no_reserved_word_bindings(&PASS_F3_TA_E1000_SHADERS);
 }
+
+const PASS_F4_STR_D2020_SHADERS: [(&str, &str); 2] = [
+    ("vfd_str_d2020.wgsl", include_str!("../shaders/vfd_str_d2020.wgsl")),
+    ("faceplate_str_d2020.wgsl", include_str!("../shaders/faceplate_str_d2020.wgsl")),
+];
+
+#[test]
+fn pass_f4_str_d2020_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_F4_STR_D2020_SHADERS);
+}

@@ -301,12 +301,7 @@ impl SonoraRenderer {
         // 1b. Legacy Waves 01-10 hardware display & sanctuary compute kernels
         if self.active_controller.is_none() {
             match self.active_display {
-                HardwareDisplayKind::None => {}
-                HardwareDisplayKind::VfdStrD2020 => {
-                    self.displays.update_vfd_str_uniform(&self.queue, snap, dt);
-                    self.displays
-                        .dispatch(&mut enc, &self.audio_group0, self.active_display);
-                }
+                HardwareDisplayKind::None | HardwareDisplayKind::VfdStrD2020 => {}
                 HardwareDisplayKind::VfdTaE2000Esd
                 | HardwareDisplayKind::VfdStrD1011S
                 | HardwareDisplayKind::VfdStrAv850 => {

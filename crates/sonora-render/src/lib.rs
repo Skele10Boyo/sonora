@@ -96,6 +96,7 @@ pub use displays::{
     VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform,
     VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform,
     VfdSonyXrC900Controller, VfdSonyXrC900Geometry, VfdSonyXrC900Provider, VfdSonyXrC900Uniform,
+    VfdStrD2020Controller, VfdStrD2020Geometry, VfdStrD2020Provider, VfdStrD2020Uniform,
     VfdTaE9000Geometry, VfdTaE9000Provider, VfdTaE9000Uniform,
     VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform,
     Wave16FlagshipProvider, Wave20PhysicalOpticsController, Wave20PhysicalOpticsProvider,
@@ -103,7 +104,7 @@ pub use displays::{
     Wave22CausticNatureController, Wave22CausticNatureProvider,
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
     SonyVfdWave02Pipelines, SonyVfdWave02Runtime, SonyWave01VfdUniform, SonyWave02VfdUniform,
-    SpectrogramController, SpectrogramPipelines, SpectrogramProvider, VfdOverlayUniform,
+    SpectrogramController, SpectrogramPipelines, SpectrogramProvider,
     BEZEL_SAFE_INSET_PX,
 };
 pub use glb_scene::{

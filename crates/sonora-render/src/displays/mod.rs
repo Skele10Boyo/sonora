@@ -46,6 +46,8 @@ pub mod vfd_seq_333;
 pub mod vfd_seq_711;
 pub mod vfd_sh_8066;
 pub mod vfd_sony_xrc900;
+pub mod vfd_str_d2020;
+pub mod vfd_str_d2020_dsp;
 pub mod vfd_ta_e1000;
 pub mod vfd_ta_e9000;
 pub mod vu_ta_n77es;
@@ -56,9 +58,7 @@ pub use biolite_alpine_cda9887::{
     BioliteAlpineCda9887Controller, BioliteAlpineCda9887Provider, BioliteAlpineCda9887Uniform,
 };
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
-pub use legacy_hw_compute::{
-    HardwareDisplayCompute, VfdOverlayUniform, DISP_H_CRT, DISP_H_VFD, DISP_W_VFD,
-};
+pub use legacy_hw_compute::{HardwareDisplayCompute, DISP_H_CRT, DISP_H_VFD, DISP_W_VFD};
 pub use led_klark_dn60::{LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform};
 pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform};
 pub use vfd_kenwood_kdc::{
@@ -73,6 +73,9 @@ pub use vfd_seq_711::{VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform};
 pub use vfd_sh_8066::{VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform};
 pub use vfd_sony_xrc900::{
     VfdSonyXrC900Controller, VfdSonyXrC900Geometry, VfdSonyXrC900Provider, VfdSonyXrC900Uniform,
+};
+pub use vfd_str_d2020::{
+    VfdStrD2020Controller, VfdStrD2020Geometry, VfdStrD2020Provider, VfdStrD2020Uniform,
 };
 pub use vfd_ta_e1000::{
     VfdTaE1000Controller, VfdTaE1000Geometry, VfdTaE1000Provider, VfdTaE1000Uniform,

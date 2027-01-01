@@ -3,6 +3,7 @@ pub mod decal;
 pub mod faceplate_kenwood_kdc;
 pub mod faceplate_seq_333;
 pub mod faceplate_sony_xrc900;
+pub mod faceplate_str_d2020;
 pub mod faceplate_ta_e1000;
 pub mod faceplate_ta_e9000;
 pub mod klark_dn60;
@@ -47,7 +48,8 @@ pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
 pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
     matches!(
         preset_id,
-        "hw-ta-e1000"
+        "hw-str-d2020"
+            | "hw-ta-e1000"
             | "hw-ta-e2000"
             | "hw-ta-n77"
             | "hw-ta-e9000"
@@ -73,6 +75,14 @@ pub fn create_bespoke_faceplate(
     materials: &Arc<OpticalMaterialPack>,
 ) -> Option<Box<dyn BespokeFaceplate>> {
     match preset_id {
+        "hw-str-d2020" => Some(Box::new(
+            faceplate_str_d2020::SonyStrD2020Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "hw-ta-e1000" => Some(Box::new(
             faceplate_ta_e1000::SonyTaE1000Faceplate::new_with_cache(
                 device,
@@ -462,8 +472,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_thirteen_bespoke_units() {
+    fn registry_covers_all_fourteen_bespoke_units() {
         for id in [
+            "hw-str-d2020",
             "hw-ta-e1000",
             "hw-ta-e2000",
             "hw-ta-n77",
@@ -481,6 +492,6 @@ mod tests {
             assert!(is_registered_bespoke_faceplate(id), "missing {id}");
             assert!(has_bespoke_faceplate_2d(id), "missing legacy alias {id}");
         }
-        assert!(!is_registered_bespoke_faceplate("hw-str-d2020"));
+        assert!(!is_registered_bespoke_faceplate("hw-seq-411"));
     }
 }

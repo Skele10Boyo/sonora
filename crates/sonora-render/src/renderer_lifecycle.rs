@@ -1,12 +1,10 @@
 use std::path::Path;
 
 use sonora_core::{
-    DspChainState, HardwareDisplayKind, PresetMetadata, PresetParamValue, PresentationMode,
-    SceneEngineKind,
+    DspChainState, HardwareDisplayKind, PresetMetadata, PresetParamValue, SceneEngineKind,
 };
 
-use crate::displays::{DiegeticBounceLight, HardwareDisplayCompute};
-use crate::dual_bay::{SecondaryDisplayRuntime, SecondaryRenderBay};
+use crate::displays::DiegeticBounceLight;
 use crate::faceplates::create_bespoke_faceplate;
 use crate::quality::QualityProfile;
 
@@ -26,9 +24,6 @@ impl SonoraRenderer {
         }
 
         let mut preset_bytes = 0u64;
-        if preset.display_kind == HardwareDisplayKind::VfdStrD2020 {
-            self.displays.reset_vfd_str_params();
-        }
         if let Some(fp) = create_bespoke_faceplate(
             preset.id,
             &self.device,
@@ -344,8 +339,6 @@ impl SonoraRenderer {
             rt.apply_preset_params(params);
         } else if let Some(ref mut rt) = self.wave10_mastering_rt {
             rt.apply_preset_params(params);
-        } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
-            self.displays.apply_preset_params(params);
         }
     }
 
@@ -377,8 +370,6 @@ impl SonoraRenderer {
             rt.diegetic_bounce()
         } else if let Some(ref rt) = self.wave10_mastering_rt {
             rt.diegetic_bounce()
-        } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
-            self.displays.diegetic_bounce()
         } else {
             DiegeticBounceLight::default()
         }
@@ -412,8 +403,6 @@ impl SonoraRenderer {
             rt.debug_param_summary()
         } else if let Some(ref rt) = self.wave10_mastering_rt {
             rt.debug_param_summary()
-        } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
-            self.displays.debug_param_summary()
         } else {
             Vec::new()
         }
@@ -513,170 +502,6 @@ impl SonoraRenderer {
         if let Some(ref mut sb) = self.secondary_bay {
             sb.set_master_volume_norm(clamped);
         }
-    }
-
-    pub fn is_dual_bay_enabled(&self) -> bool {
-        self.secondary_bay.is_some()
-    }
-
-    pub fn set_dual_bay_enabled(&mut self, enabled: bool) {
-        if enabled {
-            if self.secondary_bay.is_none() {
-                self.secondary_bay = Some(Box::new(SecondaryRenderBay::new(&self.device)));
-            }
-        } else if let Some(mut sb) = self.secondary_bay.take() {
-            sb.unload(&self.device);
-            drop(sb);
-            self.decal_cache.prune_dead();
-        }
-        self.recompute_vram_budget();
-    }
-
-    pub fn right_presentation_mode(&self) -> PresentationMode {
-        self.secondary_bay
-            .as_ref()
-            .map(|sb| sb.presentation_mode)
-            .unwrap_or(PresentationMode::BareSpectrum)
-    }
-
-    pub fn set_right_presentation_mode(&mut self, mode: PresentationMode) {
-        if let Some(ref mut sb) = self.secondary_bay {
-            sb.presentation_mode = mode;
-        }
-    }
-
-    pub fn set_right_custom_param_norms(&mut self, norms: [f32; 3]) {
-        if let Some(ref mut sb) = self.secondary_bay {
-            sb.custom_param_norms = norms.map(|v| v.clamp(0.0, 1.0));
-        }
-    }
-
-    pub fn apply_right_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
-        if let Some(ref mut sb) = self.secondary_bay {
-            sb.apply_preset_params(params);
-        }
-    }
-
-    pub fn right_faceplate_mut(
-        &mut self,
-    ) -> Option<&mut (dyn crate::faceplates::BespokeFaceplate + 'static)> {
-        self.secondary_bay
-            .as_mut()
-            .and_then(|sb| sb.active_faceplate.as_deref_mut())
-    }
-
-    pub fn load_right_preset(&mut self, preset: &PresetMetadata) -> Result<(), String> {
-        if self.secondary_bay.is_none() {
-            self.secondary_bay = Some(Box::new(SecondaryRenderBay::new(&self.device)));
-        }
-        let mut sb = self.secondary_bay.take().unwrap();
-        sb.unload(&self.device);
-        self.decal_cache.prune_dead();
-
-        sb.active_preset_meta = Some(*preset);
-        sb.active_engine = preset.engine;
-        sb.active_display = preset.display_kind;
-        sb.custom_param_norms = [0.5; 3];
-        for (i, desc) in preset.params.iter().take(3).enumerate() {
-            sb.custom_param_norms[i] = desc
-                .kind
-                .to_normalized(desc.kind.default_value())
-                .clamp(0.0, 1.0);
-        }
-
-        if let Some(fp) = create_bespoke_faceplate(
-            preset.id,
-            &self.device,
-            &self.queue,
-            &mut self.decal_cache,
-            &self.materials,
-        ) {
-            sb.active_faceplate = Some(fp);
-            sb.faceplate_2d = None;
-        } else {
-            sb.ensure_faceplate_2d(&self.device, &self.audio_group0);
-        }
-
-        let dk = preset.display_kind;
-        sb.display_rt = if dk == HardwareDisplayKind::MiniMetersQuad {
-            let mut mm = self.minimeters_pipe.create_runtime(&self.device);
-            mm.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::MiniMeters(mm)
-        } else if dk.is_sony_wave01() {
-            let mut rt = self.wave01_vfd_pipes.create_runtime(&self.device, dk);
-            rt.master_volume_norm = self.master_volume_norm;
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave01(rt)
-        } else if dk.is_wave02_vfd() {
-            let mut rt = self.wave02_vfd_pipes.create_runtime(&self.device, dk);
-            rt.master_volume_norm = self.master_volume_norm;
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave02(rt)
-        } else if dk.is_wave03_car_vfd() {
-            let mut rt = self.wave03_car_pipes.create_runtime(&self.device, dk);
-            rt.master_volume_norm = self.master_volume_norm;
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave03(rt)
-        } else if dk.is_wave04_car_oel() {
-            let mut rt = self.wave04_car_pipes.create_runtime(&self.device, dk);
-            rt.master_volume_norm = self.master_volume_norm;
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave04(rt)
-        } else if dk.is_wave05_car_vfd() {
-            let mut rt = self.wave05_car_pipes.create_runtime(&self.device, dk);
-            rt.master_volume_norm = self.master_volume_norm;
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave05(rt)
-        } else if dk.is_wave06_car_vfd() {
-            let mut rt = self.wave06_car_pipes.create_runtime(&self.device, dk);
-            rt.master_volume_norm = self.master_volume_norm;
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave06(rt)
-        } else if dk.is_wave07_car_vfd() {
-            let mut rt = self.wave07_car_pipes.create_runtime(&self.device, dk);
-            rt.master_volume_norm = self.master_volume_norm;
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave07(rt)
-        } else if dk.is_wave08_car_display() {
-            let mut rt = self.wave08_car_pipes.create_runtime(&self.device, dk);
-            rt.master_volume_norm = self.master_volume_norm;
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave08(rt)
-        } else if dk.is_wave09_mastering_display() {
-            let mut rt = self.wave09_mastering_pipes.create_runtime(&self.device, dk);
-            rt.set_master_volume_norm(self.master_volume_norm);
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave09(rt)
-        } else if dk.is_wave10_mastering_display() {
-            let mut rt = self
-                .wave10_mastering_pipes
-                .create_runtime(&self.device, &self.queue, dk);
-            rt.set_master_volume_norm(self.master_volume_norm);
-            rt.sync_dsp_state(&self.last_dsp_state);
-            SecondaryDisplayRuntime::Wave10(rt)
-        } else if let Some(mut ctrl) =
-            self.controller_registry
-                .create(&self.device, &self.queue, &self.audio_group0, dk)
-        {
-            ctrl.set_master_volume_norm(self.master_volume_norm);
-            ctrl.sync_dsp_state(&self.last_dsp_state);
-            ctrl.mount(&self.device, &self.queue, None);
-            SecondaryDisplayRuntime::Controller(ctrl)
-        } else if dk != HardwareDisplayKind::None {
-            let mut legacy = Box::new(HardwareDisplayCompute::new(&self.device, &self.audio_group0));
-            legacy.master_volume_norm = self.master_volume_norm;
-            legacy.sync_dsp_state(&self.last_dsp_state);
-            if dk == HardwareDisplayKind::VfdStrD2020 {
-                legacy.reset_vfd_str_params();
-            }
-            SecondaryDisplayRuntime::LegacyDisplay(legacy)
-        } else {
-            SecondaryDisplayRuntime::None
-        };
-
-        self.secondary_bay = Some(sb);
-        self.recompute_vram_budget();
-        Ok(())
     }
 
     pub(crate) fn recompute_vram_budget(&mut self) {

@@ -13,6 +13,7 @@ pub enum SilentAuditCheck {
     TaE1000Vfd,
     TaE2000Vfd,
     TaE9000Vfd,
+    StrD2020Vfd,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +34,21 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "hw-str-d2020",
+        label: "Sony STR-D2020",
+        out_dir: "artifacts/str_d2020_audit",
+        file_5k: "01_str_d2020_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_str_d2020_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_str_d2020_header_and_charcoal.png",
+        file_crop_display: "04_crop_1to1_5k_str_d2020_dualzone_vfd.png",
+        file_bare_5k: "05_str_d2020_bare_5k_5120x1440.png",
+        file_silent_1080: "06_str_d2020_silent_1080p.png",
+        audit_params: &[("input_idx", 0.0), ("dbfb_on", 0.0), ("bass_db", 0.0), ("mid_db", 0.0), ("treble_db", 0.0)],
+        mock_params: &[("VFD Phosphor Gain", "1.00", 0.46), ("DBFB Contour", "6.0", 0.50), ("Dimmer", "100%", 0.0)],
+        silent_check: SilentAuditCheck::StrD2020Vfd,
+        rng_seed: 0xD202_0199,
+    },
     BespokeAuditSpec {
         preset_id: "hw-ta-e1000",
         label: "Sony TA-E1000ESD",

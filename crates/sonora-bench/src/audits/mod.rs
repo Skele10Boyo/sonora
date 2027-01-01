@@ -5,6 +5,7 @@ pub mod loudness_audit;
 pub mod phase1_and_ui;
 pub mod scope_audit;
 pub mod spectrogram_audit;
+pub mod str_d2020_audit;
 pub mod ta_e1000_audit;
 pub mod vectorscope_audit;
 
@@ -16,6 +17,7 @@ pub use loudness_audit::render_loudness_5k_audit_pngs;
 pub use phase1_and_ui::{render_phase1_audit_pngs, render_ui_decal_audit_pngs};
 pub use scope_audit::render_scope_5k_audit_pngs;
 pub use spectrogram_audit::render_spectrogram_5k_audit_pngs;
+pub use str_d2020_audit::render_str_d2020_full_audit as render_str_d2020_audit_pngs;
 pub use ta_e1000_audit::render_ta_e1000_full_audit as render_ta_e1000_audit_pngs;
 pub use vectorscope_audit::render_vectorscope_5k_audit_pngs;
 

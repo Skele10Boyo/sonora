@@ -540,9 +540,6 @@ impl SonoraRenderer {
             SecondaryDisplayRuntime::LegacyDisplay(ref mut d) => {
                 if sb.active_display != HardwareDisplayKind::None {
                     let _ = d.ensure_resolution_for_kind(&self.device, sb.active_display, r_disp_w, r_disp_h);
-                    if sb.active_display == HardwareDisplayKind::VfdStrD2020 {
-                        d.update_vfd_str_uniform(&self.queue, snap, dt);
-                    }
                     d.dispatch(enc, &self.audio_group0, sb.active_display);
                 }
             }

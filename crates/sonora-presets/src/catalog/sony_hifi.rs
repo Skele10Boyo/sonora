@@ -13,12 +13,12 @@ use crate::params_c::*;
 pub(crate) const PRESET_HW_STR_D2020: PresetMetadata = PresetMetadata {
         id: "hw-str-d2020",
         title: "Sony STR-D2020 Control Center",
-        subtitle: "1990 Charcoal Aluminum Fascia · 7-Band VFD · Raycast DSP",
+        subtitle: "1990 Charcoal Brushed Aluminum \u{00b7} Quartz Tuner / Pulse D/A \u{00b7} 11-Band VFD & 3-Band PEQ",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdStrD2020,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -31,7 +31,7 @@ pub(crate) const PRESET_HW_STR_D2020: PresetMetadata = PresetMetadata {
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: STR_D2020_PARAMS,
     };
 
 pub(crate) const PRESET_CIN3D_BRUTALIST_SANCTUARY: PresetMetadata = PresetMetadata {
