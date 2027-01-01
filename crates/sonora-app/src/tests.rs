@@ -230,6 +230,7 @@ use super::*;
                     | "car-sony-xr-c900"
                     | "car-alpine-cda9887"
                     | "car-kenwood-kdc"
+                    | "sony-up897-thermal"
                     | "sansui-se9-servo"
                     | "technics-sh8066-touch"
                     | "klark-dn60-rt60"
@@ -261,8 +262,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 19);
-        assert_eq!(false_count, 73);
+        assert_eq!(true_count, 20);
+        assert_eq!(false_count, 72);
     }
 
     #[test]

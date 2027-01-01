@@ -669,3 +669,7 @@ mod tests;
 #[cfg(test)]
 #[path = "dual_bay_wave_g_tests.rs"]
 mod wave_g_tests;
+
+#[cfg(test)]
+#[path = "dual_bay_wave_h_tests.rs"]
+mod wave_h_tests;

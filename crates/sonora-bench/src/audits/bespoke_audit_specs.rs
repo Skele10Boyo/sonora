@@ -19,6 +19,7 @@ pub enum SilentAuditCheck {
     StrD1011SVfd,
     Ge90Vfd,
     Mhc99EsVfd,
+    Up897Thermal,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +40,32 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "sony-up897-thermal",
+        label: "Sony UP-897MD Thermal",
+        out_dir: "artifacts/up897_audit",
+        file_5k: "01_up897_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_up897_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_up897_header_and_decals.png",
+        file_crop_display: "04_crop_1to1_5k_up897_sonogram_and_rta.png",
+        file_bare_5k: "05_up897_bare_5k_5120x1440.png",
+        file_silent_1080: "06_up897_silent_1080p.png",
+        audit_params: &[
+            ("power_on", 1.0),
+            ("polarity", 0.0),
+            ("char_contrast", 1.25),
+            ("scroll_rate", 1.00),
+            ("bright_trim", 1.00),
+            ("freeze_copy", 0.0),
+        ],
+        mock_params: &[
+            ("Char Contrast", "1.25 x", 0.45),
+            ("Scroll Rate", "1.00 x", 0.35),
+            ("Polarity", "Paper", 0.0),
+        ],
+        silent_check: SilentAuditCheck::Up897Thermal,
+        rng_seed: 0x0897_2005,
+    },
     BespokeAuditSpec {
         preset_id: "hw-sony-mhc-99es",
         label: "Sony MHC-99ES",

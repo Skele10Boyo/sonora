@@ -15,8 +15,8 @@ pub use audits::{
     render_spectrogram_5k_audit_pngs, render_str_d2020_audit_pngs, render_ta_e1000_audit_pngs,
     render_ta_e2000_audit_pngs,
     render_ta_e9000_audit_pngs, render_ta_n77es_audit_pngs,
-    render_ui_decal_audit_pngs, render_vectorscope_5k_audit_pngs, BespokeAuditSpec,
-    BESPOKE_AUDIT_SPECS,
+    render_ui_decal_audit_pngs, render_up897_audit_pngs, render_vectorscope_5k_audit_pngs,
+    BespokeAuditSpec, BESPOKE_AUDIT_SPECS,
 };
 pub use gates::{
     render_wave01_audit_pngs, render_wave02_audit_pngs, render_wave03_audit_pngs,

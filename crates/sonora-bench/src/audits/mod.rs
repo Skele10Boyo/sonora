@@ -1,5 +1,6 @@
 pub mod av850_audit;
 pub mod bespoke_audit_specs;
+pub mod bespoke_silent_checks;
 pub mod bespoke_unit_audit;
 pub mod bespoke_unit_audit_helpers;
 pub mod d1011s_audit;
@@ -13,11 +14,13 @@ pub mod seq_411_audit;
 pub mod spectrogram_audit;
 pub mod str_d2020_audit;
 pub mod ta_e1000_audit;
+pub mod up897_audit;
 pub mod vectorscope_audit;
 
 pub use av850_audit::render_av850_full_audit as render_av850_audit_pngs;
 pub use d1011s_audit::render_d1011s_full_audit as render_d1011s_audit_pngs;
 pub use mhc99es_audit::render_mhc99es_full_audit as render_mhc99es_audit_pngs;
+pub use up897_audit::render_up897_full_audit as render_up897_audit_pngs;
 pub use bespoke_unit_audit::{
     render_all_bespoke_units_audit, BespokeAuditSpec, BESPOKE_AUDIT_SPECS,
 };

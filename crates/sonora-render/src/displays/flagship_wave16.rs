@@ -14,10 +14,7 @@ use crate::glb_scene::GlbScene;
 pub const W16_DISP_W: u32 = 1536;
 pub const W16_DISP_H: u32 = 512;
 
-const MAX_BUF_VEC4: usize = 1600; // 96x64 packed sonogram (1536 vec4) + 64 RTA (64 vec4) = 25,600 bytes
-const SONO_ROWS: usize = 96;
-const SONO_ROW_VEC4: usize = 16;
-const RTA_BASE: usize = 1536;
+const MAX_BUF_VEC4: usize = 1600; // 64-vec4 Rolly azimuth buffer (kept aligned to shared storage layout)
 const BANDS_64: usize = 64;
 const BANDS_32: usize = 32;
 const SPECTRAL_TILT_DB_PER_OCT: f32 = 1.75;
@@ -26,10 +23,6 @@ const SPECTRAL_TILT_DB_PER_OCT: f32 = 1.75;
 pub fn sanitize_signed_zero(val: f32) -> f32 {
     let v = fin0(val);
     if v.abs() < 0.05 { 0.0 } else { v }
-}
-
-fn db_from_lin(v: f32) -> f32 {
-    sanitize_signed_zero(20.0 * v.max(1.0e-4).log10())
 }
 
 fn pack_ascii8(text: &str) -> [u32; 4] {
@@ -73,17 +66,6 @@ fn sample_log_lr(snap: &AudioFrameSnapshot, u01: f32) -> (f32, f32, f32) {
         (l * tilt_gain).clamp(0.0, 1.15),
         (r * tilt_gain).clamp(0.0, 1.15),
     )
-}
-
-fn sample_cqt_64(snap: &AudioFrameSnapshot, bi: usize) -> f32 {
-    let u = bi as f32 / (BANDS_64 - 1) as f32;
-    let cpos = u * 83.0;
-    let c0 = (cpos.floor() as usize).min(83);
-    let c1 = (c0 + 1).min(83);
-    let t = cpos - c0 as f32;
-    let cqt = fin0(snap.cqt_84[c0]) * (1.0 - t) + fin0(snap.cqt_84[c1]) * t;
-    let (_, l, r) = sample_log_lr(snap, u);
-    (0.62 * cqt + 0.38 * 0.5 * (l + r)).clamp(0.0, 1.0)
 }
 
 fn update_peak_hold(
@@ -154,10 +136,9 @@ fn make_compute_pipe(
     })
 }
 
-/// Modular `DisplayProvider` hosting the remaining Wave 16 Group 03E Flagship consoles.
+/// Modular `DisplayProvider` hosting the remaining Wave 16 Group 03E Flagship console (`SonyRollyKinetic`).
 pub struct Wave16FlagshipProvider {
     bgl: wgpu::BindGroupLayout,
-    pipe_up897: wgpu::ComputePipeline,
     pipe_rolly: wgpu::ComputePipeline,
 }
 
@@ -199,13 +180,6 @@ impl Wave16FlagshipProvider {
             ],
         });
 
-        let pipe_up897 = make_compute_pipe(
-            device,
-            audio_group0,
-            &bgl,
-            "sony_up897_thermal",
-            include_str!("../shaders/sony_up897_thermal.wgsl"),
-        );
         let pipe_rolly = make_compute_pipe(
             device,
             audio_group0,
@@ -214,19 +188,11 @@ impl Wave16FlagshipProvider {
             include_str!("../shaders/sony_rolly_kinetic.wgsl"),
         );
 
-        Self {
-            bgl,
-            pipe_up897,
-            pipe_rolly,
-        }
+        Self { bgl, pipe_rolly }
     }
 
-    fn pipeline_for(&self, kind: HardwareDisplayKind) -> wgpu::ComputePipeline {
-        match kind {
-            HardwareDisplayKind::SonyUp897Thermal => self.pipe_up897.clone(),
-            HardwareDisplayKind::SonyRollyKinetic => self.pipe_rolly.clone(),
-            _ => self.pipe_up897.clone(),
-        }
+    fn pipeline_for(&self, _kind: HardwareDisplayKind) -> wgpu::ComputePipeline {
+        self.pipe_rolly.clone()
     }
 }
 
@@ -236,6 +202,7 @@ impl DisplayProvider for Wave16FlagshipProvider {
             && kind != HardwareDisplayKind::TechnicsSh8066Touch
             && kind != HardwareDisplayKind::SansuiSe9Servo
             && kind != HardwareDisplayKind::KlarkDn60Rt60
+            && kind != HardwareDisplayKind::SonyUp897Thermal
     }
 
     fn create_controller(
@@ -314,10 +281,6 @@ impl DisplayProvider for Wave16FlagshipProvider {
             hold_toggle: false,
             mode_toggle: false,
             dsp_graphic_eq: [0.0; 10],
-            // UP-897MD params
-            up897_char_contrast: 1.25,
-            up897_scroll_rate: 1.0,
-            up897_polarity: 0, // 0=silver-halide paper, 1=dark radiology film
             // Rolly params
             rolly_wing_gain: 1.15,
             rolly_oel_palette: 0,
@@ -329,8 +292,6 @@ impl DisplayProvider for Wave16FlagshipProvider {
             peak_r: [0.0; BANDS_64],
             timer_l: [0.0; BANDS_64],
             timer_r: [0.0; BANDS_64],
-            sono_rows: vec![[0.0_f32; BANDS_64]; SONO_ROWS],
-            sono_scroll_acc: 0.0,
             wing_angle_l: 0.14,
             wing_angle_r: 0.14,
             gpu_buf: vec![[0.0_f32; 4]; MAX_BUF_VEC4],
@@ -357,10 +318,6 @@ pub struct Wave16FlagshipController {
     hold_toggle: bool,
     mode_toggle: bool,
     dsp_graphic_eq: [f32; 10],
-    // UP-897MD
-    up897_char_contrast: f32,
-    up897_scroll_rate: f32,
-    up897_polarity: usize,
     // Rolly
     rolly_wing_gain: f32,
     rolly_oel_palette: usize,
@@ -372,8 +329,6 @@ pub struct Wave16FlagshipController {
     peak_r: [f32; BANDS_64],
     timer_l: [f32; BANDS_64],
     timer_r: [f32; BANDS_64],
-    sono_rows: Vec<[f32; BANDS_64]>,
-    sono_scroll_acc: f32,
     wing_angle_l: f32,
     wing_angle_r: f32,
     gpu_buf: Vec<[f32; 4]>,
@@ -381,92 +336,6 @@ pub struct Wave16FlagshipController {
 }
 
 impl Wave16FlagshipController {
-    fn update_up897(&mut self, dt: f32, snap: &AudioFrameSnapshot) -> Wave16FlagshipUniform {
-        let mut live_row = [0.0_f32; BANDS_64];
-        let mut max_e = 0.0_f32;
-        let mut avg = 0.0_f32;
-        let alpha = 1.0 - (-dt * 12.0).exp();
-
-        for bi in 0..BANDS_64 {
-            let e = sample_cqt_64(snap, bi);
-            let db_norm = e.clamp(0.0, 1.0).powf(0.72);
-            self.smooth_l[bi] += (db_norm - self.smooth_l[bi]) * alpha;
-            update_peak_hold(
-                self.smooth_l[bi],
-                &mut self.peak_l[bi],
-                &mut self.timer_l[bi],
-                0.85,
-                0.24,
-                dt,
-                self.hold_toggle,
-            );
-            live_row[bi] = self.smooth_l[bi];
-            max_e = max_e.max(e);
-            avg += self.smooth_l[bi];
-            self.gpu_buf[RTA_BASE + bi] = [
-                self.smooth_l[bi],
-                self.peak_l[bi],
-                db_norm,
-                self.peak_l[bi],
-            ];
-        }
-        avg /= BANDS_64 as f32;
-
-        if !self.hold_toggle {
-            self.sono_scroll_acc += dt.max(0.016) * self.up897_scroll_rate * 125.0;
-            let mut shifts = 0usize;
-            while self.sono_scroll_acc >= 1.0 && shifts < 4 {
-                self.sono_scroll_acc -= 1.0;
-                self.sono_rows.remove(0);
-                self.sono_rows.push(live_row);
-                shifts += 1;
-            }
-            if shifts == 4 {
-                self.sono_scroll_acc = self.sono_scroll_acc.fract();
-            }
-        }
-
-        for r in 0..SONO_ROWS {
-            let src_row = &self.sono_rows[r];
-            for q in 0..SONO_ROW_VEC4 {
-                let b = q * 4;
-                self.gpu_buf[r * SONO_ROW_VEC4 + q] = [
-                    src_row[b],
-                    src_row[b + 1],
-                    src_row[b + 2],
-                    src_row[b + 3],
-                ];
-            }
-        }
-
-        let pk_db = db_from_lin(max_e);
-        let film = self.up897_polarity > 0;
-        self.last_bounce = DiegeticBounceLight {
-            pos_radius: [0.0, 0.008, 0.088, 0.23],
-            color_power: if film {
-                [0.24, 0.72, 0.96, 0.14 + 0.44 * avg]
-            } else {
-                [0.92, 0.88, 0.76, 0.14 + 0.42 * avg]
-            },
-        };
-
-        Wave16FlagshipUniform {
-            params_a: [
-                self.up897_char_contrast,
-                self.up897_scroll_rate,
-                self.up897_polarity as f32,
-                if self.hold_toggle { 0.0 } else { 1.0 },
-            ],
-            params_b: [self.sono_scroll_acc, 1.0, pk_db, avg],
-            aux_a: [self.time_sec, (max_e * 1.15).clamp(0.0, 1.0), 1.0, 0.0],
-            label_a: pack_ascii8(if film { "FILM NEG" } else { "HALIDE P" }),
-            label_b: pack_ascii8(&format!("CTR{:4.2}", self.up897_char_contrast)),
-            label_c: pack_ascii8(&format!("P{:5.1}dB", pk_db)),
-            label_d: pack_ascii8(&format!("SPD{:4.2}", self.up897_scroll_rate)),
-            ..Default::default()
-        }
-    }
-
     fn update_rolly(
         &mut self,
         queue: &wgpu::Queue,
@@ -619,13 +488,11 @@ impl DisplayController for Wave16FlagshipController {
             crate::displays::controller::damp_slice_f32(&mut self.peak_r, damp);
             crate::displays::controller::damp_slice_f32(&mut self.timer_l, damp);
             crate::displays::controller::damp_slice_f32(&mut self.timer_r, damp);
-            for row in &mut self.sono_rows { crate::displays::controller::damp_slice_f32(row, damp); }
             self.wing_angle_l *= damp; if self.wing_angle_l.abs() < 1.0e-4 { self.wing_angle_l = 0.0; }
             self.wing_angle_r *= damp; if self.wing_angle_r.abs() < 1.0e-4 { self.wing_angle_r = 0.0; }
         }
 
         let u = match self.kind {
-            HardwareDisplayKind::SonyUp897Thermal => self.update_up897(dt, snap),
             HardwareDisplayKind::SonyRollyKinetic => self.update_rolly(queue, scene, dt, snap),
             _ => Wave16FlagshipUniform::default(),
         };
@@ -691,18 +558,6 @@ impl DisplayController for Wave16FlagshipController {
     fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
         for &(id, val) in params {
             match (id, val) {
-                ("up897_char_contrast", PresetParamValue::Float(v)) => {
-                    self.up897_char_contrast = fin0(v).clamp(0.55, 2.10);
-                }
-                ("up897_scroll_rate", PresetParamValue::Float(v)) => {
-                    self.up897_scroll_rate = fin0(v).clamp(0.35, 2.20);
-                }
-                ("up897_polarity", PresetParamValue::Choice(i)) => {
-                    self.up897_polarity = i.min(1);
-                }
-                ("up897_polarity", PresetParamValue::Float(v)) => {
-                    self.up897_polarity = if v >= 0.5 { 1 } else { 0 };
-                }
                 ("rolly_wing_gain", PresetParamValue::Float(v)) => {
                     self.rolly_wing_gain = fin0(v).clamp(0.40, 2.00);
                 }
@@ -733,11 +588,6 @@ impl DisplayController for Wave16FlagshipController {
 
     fn debug_param_summary(&self) -> Vec<(String, f32)> {
         match self.kind {
-            HardwareDisplayKind::SonyUp897Thermal => vec![
-                ("up897_char_contrast".into(), self.up897_char_contrast),
-                ("up897_scroll_rate".into(), self.up897_scroll_rate),
-                ("up897_polarity".into(), self.up897_polarity as f32),
-            ],
             HardwareDisplayKind::SonyRollyKinetic => vec![
                 ("rolly_wing_gain".into(), self.rolly_wing_gain),
                 ("rolly_oel_palette".into(), self.rolly_oel_palette as f32),

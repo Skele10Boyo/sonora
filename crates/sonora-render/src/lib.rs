@@ -61,6 +61,9 @@ pub use faceplates::{
     faceplate_technics_ge90::{
         TechnicsGe90Faceplate, TechnicsGe90Layout, TechnicsGe90State, TechnicsGe90Uniform,
     },
+    faceplate_up897::{
+        SonyUp897Faceplate, SonyUp897Layout, SonyUp897State, SonyUp897Uniform,
+    },
     create_bespoke_faceplate, create_decal_trilinear_sampler, create_material_periodic_sampler,
     compute_cavity_radiance_4zone, has_bespoke_faceplate_2d, is_registered_bespoke_faceplate,
     klark_dn60::{
@@ -106,6 +109,8 @@ pub use displays::{
     RtaWave12Provider, ScopeController, ScopePipelines, ScopeProvider, ScopesWave13Provider,
     ScopesWave14Provider, NdspWave15Provider,
     TaE9000VfdDisplay,
+    Up897AudioState, Up897ThermalController, Up897ThermalGeometry, Up897ThermalProvider,
+    Up897ThermalUniform,
     VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider, VfdKenwoodKdcUniform,
     VfdMhc99EsController, VfdMhc99EsGeometry, VfdMhc99EsProvider, VfdMhc99EsUniform,
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,

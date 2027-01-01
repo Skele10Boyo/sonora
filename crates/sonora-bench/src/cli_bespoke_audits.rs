@@ -1,0 +1,118 @@
+/// Single-unit bespoke hardware `--*-audit-renders` CLI flags extracted from `main.rs`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct BespokeAuditCliFlags {
+    /// Render the 5 mandatory high-resolution TA-E2000ESD visual audit PNGs into artifacts/ta_e2000_audit/.
+    #[arg(long)]
+    pub ta_e2000_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p TA-N77ES visual audit PNGs into artifacts/ta_n77es_audit/.
+    #[arg(long)]
+    pub ta_n77es_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p SEQ-711 visual audit PNGs into artifacts/seq_711_audit/.
+    #[arg(long)]
+    pub seq_711_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p Technics SH-8066 visual audit PNGs into artifacts/sh_8066_audit/.
+    #[arg(long)]
+    pub sh_8066_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p Sansui SE-9 visual audit PNGs into artifacts/se_9_audit/.
+    #[arg(long)]
+    pub se_9_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p Klark Teknik DN60 visual audit PNGs into artifacts/klark_dn60_audit/.
+    #[arg(long)]
+    pub klark_dn60_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p Pioneer DEX-P99RS visual audit PNGs into artifacts/pioneer_p99rs_audit/.
+    #[arg(long)]
+    pub pioneer_p99rs_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p Alpine CDA-9887 visual audit PNGs into artifacts/alpine_cda9887_audit/.
+    #[arg(long)]
+    pub alpine_cda9887_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p Sony Mobile ES XR-C900 + XDP-4000X visual audit PNGs into artifacts/sony_xrc900_audit/.
+    #[arg(long)]
+    pub sony_xrc900_audit_renders: bool,
+
+    /// Render the 5K & 1080p Kenwood eXcelon KDC-X969 visual audit PNGs (incl. all 4 FL modes & Emerald illum) into artifacts/kenwood_kdc_audit/.
+    #[arg(long)]
+    pub kenwood_kdc_audit_renders: bool,
+
+    /// Render the 5K & 1080p Sony ES TA-E9000ES visual audit PNGs (incl. all 3 VFD modes & Dual-Bay ES showdown) into artifacts/ta_e9000_audit/.
+    #[arg(long)]
+    pub ta_e9000_audit_renders: bool,
+
+    /// Render the 5K & 1080p Sony STR-D2020 visual audit PNGs (incl. TUNER, Mode 2 delay, & Dual-Bay charcoal stack) into artifacts/str_d2020_audit/.
+    #[arg(long)]
+    pub str_d2020_audit_renders: bool,
+
+    /// Render the 5K & 1080p Sony TA-E1000ESD 3-Zone VFD visual audit PNGs (incl. Early Ref & Dual-Bay ES stack) into artifacts/ta_e1000_audit/.
+    #[arg(long)]
+    pub ta_e1000_audit_renders: bool,
+
+    /// Render the 5K & 1080p Sony SEQ-333ES Dual 10+10 visual audit PNGs (incl. CHARACTER reverse & Dual-Bay ES stack) into artifacts/seq_333_audit/.
+    #[arg(long)]
+    pub seq_333_audit_renders: bool,
+
+    /// Render the 5K & 1080p Sony SEQ-411 14-Fader visual audit PNGs (incl. bypass LEDs, 1:1 crops, Mode 2 curve, & Dual-Bay charcoal stack) into artifacts/seq_411_audit/.
+    #[arg(long)]
+    pub seq_411_audit_renders: bool,
+
+    /// Render the 5K21, 1:1 crop, Dual-Bay Technics stack, F10 Strip, and silent zero-stop audit PNGs for 1992 Technics SH-GE90 into artifacts/ge90_audit/.
+    #[arg(long)]
+    pub ge90_audit_renders: bool,
+
+    /// Render the 5K21, 1:1 crop, Dual-Bay Sony stack, F10 Strip, and silent zero-stop audit PNGs for 1987 Sony STR-AV850 into artifacts/str_av850_audit/.
+    #[arg(long)]
+    pub av850_audit_renders: bool,
+
+    /// Render the 5K21, 1:1 crop, Dual-Bay Sony D-series stack, F10 Strip, and silent zero-stop audit PNGs for 1993 Sony STR-D1011S into artifacts/str_d1011s_audit/.
+    #[arg(long)]
+    pub d1011s_audit_renders: bool,
+
+    /// Render the 5K21, 1:1 crop, Dual-Bay Sony champagne stack, F10 Strip, and silent zero-stop audit PNGs for 1995 Sony MHC-99ES into artifacts/mhc_99es_audit/.
+    #[arg(long)]
+    pub mhc99es_audit_renders: bool,
+
+    /// Render the 5K21 Paper/Film, 1:1 crop, Dual-Bay UP-897MD|DN60 stack, F10 Strip, and silent zero-stop audit PNGs for Sony UP-897MD into artifacts/up897_audit/.
+    #[arg(long)]
+    pub up897_audit_renders: bool,
+}
+
+impl BespokeAuditCliFlags {
+    pub(crate) fn run_if_requested(&self) -> Result<bool, String> {
+        let mut ran = false;
+        let checks: [(bool, fn() -> Result<(), String>); 20] = [
+            (self.ta_e2000_audit_renders, sonora_bench::render_ta_e2000_audit_pngs),
+            (self.ta_n77es_audit_renders, sonora_bench::render_ta_n77es_audit_pngs),
+            (self.str_d2020_audit_renders, sonora_bench::render_str_d2020_audit_pngs),
+            (self.ta_e1000_audit_renders, sonora_bench::render_ta_e1000_audit_pngs),
+            (self.seq_333_audit_renders, sonora_bench::render_seq_333_audit_pngs),
+            (self.seq_411_audit_renders, sonora_bench::render_seq_411_audit_pngs),
+            (self.ge90_audit_renders, sonora_bench::render_ge90_audit_pngs),
+            (self.av850_audit_renders, sonora_bench::render_av850_audit_pngs),
+            (self.d1011s_audit_renders, sonora_bench::render_d1011s_audit_pngs),
+            (self.mhc99es_audit_renders, sonora_bench::render_mhc99es_audit_pngs),
+            (self.up897_audit_renders, sonora_bench::render_up897_audit_pngs),
+            (self.seq_711_audit_renders, sonora_bench::render_seq_711_audit_pngs),
+            (self.sh_8066_audit_renders, sonora_bench::render_sh_8066_audit_pngs),
+            (self.se_9_audit_renders, sonora_bench::render_se_9_audit_pngs),
+            (self.klark_dn60_audit_renders, sonora_bench::render_klark_dn60_audit_pngs),
+            (self.pioneer_p99rs_audit_renders, sonora_bench::render_pioneer_p99rs_audit_pngs),
+            (self.alpine_cda9887_audit_renders, sonora_bench::render_alpine_cda9887_audit_pngs),
+            (self.sony_xrc900_audit_renders, sonora_bench::render_sony_xrc900_audit_pngs),
+            (self.kenwood_kdc_audit_renders, sonora_bench::render_kenwood_kdc_audit_pngs),
+            (self.ta_e9000_audit_renders, sonora_bench::render_ta_e9000_audit_pngs),
+        ];
+        for (enabled, func) in checks {
+            if enabled {
+                ran = true;
+                func()?;
+            }
+        }
+        Ok(ran)
+    }
+}

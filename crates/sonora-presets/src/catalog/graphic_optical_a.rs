@@ -11,12 +11,12 @@ use crate::params_b::*;
 pub(crate) const PRESET_SONY_UP897_THERMAL: PresetMetadata = PresetMetadata {
         id: "sony-up897-thermal",
         title: "Sony UP-897MD Thermal",
-        subtitle: "Medical Thermal Sonogram Printer · 64-Band CQT Paper & Live RTA",
+        subtitle: "Sony Medical 325-DPI A6 Thermal Printer \u{00b7} UPP-110HG Sonogram & 64-Band Clinical RTA",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::SonyUp897Thermal,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "medical_offwhite_charcoal",
         tripod: TripodPose {

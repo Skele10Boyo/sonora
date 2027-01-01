@@ -194,6 +194,14 @@ pub fn compute_cavity_radiance_4zone(
                     mix3([0.37, 0.97, 0.87], [1.00, 0.34, 0.22], crest * 0.55)
                 }
             }
+            "sony-up897-thermal" => {
+                let tint = accent_override.unwrap_or([0.96, 0.72, 0.34]);
+                if z < 2 {
+                    mix3(tint, [0.98, 0.56, 0.16], 0.20 + 0.55 * crest)
+                } else {
+                    mix3([0.22, 0.92, 0.62], [0.98, 0.66, 0.18], 0.22 + 0.54 * crest)
+                }
+            }
             _ => [0.22, 0.88, 0.84],
         };
         out[z] = [rgb[0], rgb[1], rgb[2], intensity];
@@ -209,6 +217,7 @@ mod tests {
     fn cavity_radiance_is_strictly_zero_in_silence_and_spatially_tracks_bands() {
         let silent = AudioFrameSnapshot::default();
         let all_ids = [
+            "sony-up897-thermal",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",
@@ -249,6 +258,7 @@ mod tests {
         }
 
         for id in [
+            "sony-up897-thermal",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",

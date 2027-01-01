@@ -40,6 +40,7 @@ pub mod spectrogram_view;
 mod spectrogram_tests;
 #[cfg(test)]
 mod shader_lint_tests;
+pub mod up897_thermal;
 pub mod vfd_kenwood_kdc;
 pub mod vfd_mhc_99es;
 pub mod vfd_se_9;
@@ -66,6 +67,10 @@ pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04Oe
 pub use legacy_hw_compute::{HardwareDisplayCompute, DISP_H_CRT, DISP_H_VFD, DISP_W_VFD};
 pub use led_klark_dn60::{LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform};
 pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform};
+pub use up897_thermal::{
+    Up897AudioState, Up897ThermalController, Up897ThermalGeometry, Up897ThermalProvider,
+    Up897ThermalUniform,
+};
 pub use vfd_kenwood_kdc::{
     KenwoodKdcVfdDisplay, VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider,
     VfdKenwoodKdcUniform,

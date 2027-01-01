@@ -492,8 +492,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_thirty_seven_branding_decals_decode_cleanly() {
-        let expected: [(&str, u32, u32); 37] = [
+    fn all_forty_one_branding_decals_decode_cleanly() {
+        let expected: [(&str, u32, u32); 41] = [
             ("sony_wordmark_chrome.png", 1537, 304),
             ("sony_es_gold_ingot.png", 667, 418),
             ("sony_series2000_reference.png", 967, 159),
@@ -531,6 +531,10 @@ mod tests {
             ("sony_str_av850_model_silk.png", 1077, 58),
             ("sony_str_d1011s_model_silk.png", 1080, 58),
             ("sony_mhc_99es_model_silk.png", 1017, 59),
+            ("sony_up897md_model_silk.png", 826, 59),
+            ("sony_rolly_sep10bt_silk.png", 1039, 59),
+            ("pcb_enig32_fab_silk.png", 1045, 60),
+            ("pcb_kapton_asic_silk.png", 825, 54),
         ];
 
         for (file, exp_w, exp_h) in expected {

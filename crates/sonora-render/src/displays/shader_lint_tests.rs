@@ -350,3 +350,26 @@ fn pass_g4_mhc_99es_wgsl_has_zero_reserved_word_bindings() {
         }
     }
 }
+
+const PASS_H1_UP897_SHADERS: [(&str, &str); 2] = [
+    ("sony_up897_thermal.wgsl", include_str!("../shaders/sony_up897_thermal.wgsl")),
+    ("faceplate_up897.wgsl", include_str!("../shaders/faceplate_up897.wgsl")),
+];
+
+#[test]
+fn pass_h1_up897_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_H1_UP897_SHADERS);
+    const EXTRA_RESERVED: &[&str] = &["active", "meta", "target", "filter", "mod"];
+    for &(name, src) in &PASS_H1_UP897_SHADERS {
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !EXTRA_RESERVED.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}
