@@ -22,6 +22,7 @@ pub mod mastering_wave10;
 pub mod mastering_wave10_helpers;
 pub mod ndsp_wave15;
 pub mod oel_pioneer_p99rs;
+pub mod oel_sony_rolly;
 pub mod physical_optics_wave20;
 pub mod rta_wave11;
 pub mod rta_wave12;
@@ -67,6 +68,10 @@ pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04Oe
 pub use legacy_hw_compute::{HardwareDisplayCompute, DISP_H_CRT, DISP_H_VFD, DISP_W_VFD};
 pub use led_klark_dn60::{LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform};
 pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform};
+pub use oel_sony_rolly::{
+    OelSonyRollyController, OelSonyRollyGeometry, OelSonyRollyProvider, OelSonyRollyUniform,
+    RollyAudioState, RollyWingServo,
+};
 pub use up897_thermal::{
     Up897AudioState, Up897ThermalController, Up897ThermalGeometry, Up897ThermalProvider,
     Up897ThermalUniform,

@@ -20,6 +20,7 @@ pub enum SilentAuditCheck {
     Ge90Vfd,
     Mhc99EsVfd,
     Up897Thermal,
+    SonyRollyOel,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +41,33 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "sony-rolly-kinetic",
+        label: "Sony Rolly SEP-10BT OEL",
+        out_dir: "artifacts/rolly_audit",
+        file_5k: "01_rolly_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_rolly_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_rolly_ovoid_and_decals.png",
+        file_crop_display: "04_crop_1to1_5k_rolly_oel_orrery.png",
+        file_bare_5k: "05_rolly_bare_5k_5120x1440.png",
+        file_silent_1080: "06_rolly_silent_1080p.png",
+        audit_params: &[
+            ("power_on", 1.0),
+            ("oel_palette", 0.0),
+            ("wing_gain", 1.35),
+            ("ring_focus", 0.45),
+            ("wing_hold", 0.0),
+            ("bt_stream_usb", 0.0),
+            ("dimmer_idx", 0.0),
+        ],
+        mock_params: &[
+            ("Wing Gain", "1.35 x", 0.59),
+            ("OEL Palette", "Cold White", 0.0),
+            ("Ring Focus", "0.45", 0.45),
+        ],
+        silent_check: SilentAuditCheck::SonyRollyOel,
+        rng_seed: 0x10B7_2007,
+    },
     BespokeAuditSpec {
         preset_id: "sony-up897-thermal",
         label: "Sony UP-897MD Thermal",

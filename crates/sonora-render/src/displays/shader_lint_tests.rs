@@ -373,3 +373,26 @@ fn pass_h1_up897_wgsl_has_zero_reserved_word_bindings() {
         }
     }
 }
+
+const PASS_H2_SONY_ROLLY_SHADERS: [(&str, &str); 2] = [
+    ("sony_rolly_kinetic.wgsl", include_str!("../shaders/sony_rolly_kinetic.wgsl")),
+    ("faceplate_sony_rolly.wgsl", include_str!("../shaders/faceplate_sony_rolly.wgsl")),
+];
+
+#[test]
+fn pass_h2_sony_rolly_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_H2_SONY_ROLLY_SHADERS);
+    const EXTRA_RESERVED: &[&str] = &["active", "meta", "target", "filter", "mod"];
+    for &(name, src) in &PASS_H2_SONY_ROLLY_SHADERS {
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !EXTRA_RESERVED.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}

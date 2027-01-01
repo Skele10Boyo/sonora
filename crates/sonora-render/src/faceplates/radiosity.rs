@@ -202,6 +202,10 @@ pub fn compute_cavity_radiance_4zone(
                     mix3([0.22, 0.92, 0.62], [0.98, 0.66, 0.18], 0.22 + 0.54 * crest)
                 }
             }
+            "sony-rolly-kinetic" => {
+                let base = accent_override.unwrap_or([0.80, 0.92, 1.00]);
+                mix3(base, [0.96, 0.98, 1.00], 0.18 + 0.52 * crest)
+            }
             _ => [0.22, 0.88, 0.84],
         };
         out[z] = [rgb[0], rgb[1], rgb[2], intensity];
@@ -218,6 +222,7 @@ mod tests {
         let silent = AudioFrameSnapshot::default();
         let all_ids = [
             "sony-up897-thermal",
+            "sony-rolly-kinetic",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",
@@ -259,6 +264,7 @@ mod tests {
 
         for id in [
             "sony-up897-thermal",
+            "sony-rolly-kinetic",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",

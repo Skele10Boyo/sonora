@@ -290,7 +290,7 @@ pub const F3_DIAGNOSTIC_CAR_PRESET: PresetMetadata = PresetMetadata {
     params: DECK_PARAMS,
 };
 
-/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (20 active).
+/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (21 active).
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
     PRESET_CATALOG.iter().filter(|p| p.realm == realm).collect()
@@ -326,6 +326,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "technics-sh8066-touch" => "sansui-se9-servo",
         "sansui-se9-servo" => "technics-sh8066-touch",
         "sony-up897-thermal" => "klark-dn60-rt60",
+        "sony-rolly-kinetic" => "hw-sony-mhc-99es",
         "klark-dn60-rt60" => {
             if find_preset_by_id("vectorscope").is_some() {
                 "vectorscope"
@@ -615,7 +616,7 @@ mod tests {
         let actual: Vec<&str> = PRESET_CATALOG.iter().map(|p| p.id).collect();
         assert_eq!(actual.as_slice(), &expected);
         assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count(), 40);
-        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 20);
+        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 21);
     }
 
     #[test]
@@ -635,6 +636,7 @@ mod tests {
         assert_eq!(default_companion_preset_id("technics-sh8066-touch"), "sansui-se9-servo");
         assert_eq!(default_companion_preset_id("sansui-se9-servo"), "technics-sh8066-touch");
         assert_eq!(default_companion_preset_id("sony-up897-thermal"), "klark-dn60-rt60");
+        assert_eq!(default_companion_preset_id("sony-rolly-kinetic"), "hw-sony-mhc-99es");
         assert_eq!(default_companion_preset_id("klark-dn60-rt60"), "vectorscope");
         assert_eq!(default_companion_preset_id("car-pioneer-p99rs"), "car-alpine-cda9887");
         assert_eq!(default_companion_preset_id("car-sony-xr-c900"), "car-pioneer-p99rs");

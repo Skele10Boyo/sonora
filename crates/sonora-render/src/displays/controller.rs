@@ -387,6 +387,22 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel kinetic ovoid & studio cradle state sync for `sony-rolly-kinetic`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_rolly_panel(
+        &mut self,
+        _power_on: bool,
+        _oel_palette: u8,
+        _wing_gain: f32,
+        _ring_focus: f32,
+        _wing_hold: bool,
+        _bt_stream_usb: bool,
+        _dimmer_gain: f32,
+        _wing_angle_l: f32,
+        _wing_angle_r: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

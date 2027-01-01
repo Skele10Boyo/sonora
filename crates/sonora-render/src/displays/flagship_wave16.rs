@@ -1,41 +1,17 @@
 use bytemuck::{Pod, Zeroable};
-use glam::{Quat, Vec3};
-use sonora_core::{
-    fin0, AudioFrameSnapshot, DspChainState, HardwareDisplayKind, PresetParamValue,
-    SoundfieldVenue,
-};
+use sonora_core::{fin0, AudioFrameSnapshot, DspChainState, HardwareDisplayKind, PresetParamValue};
 
-use crate::audio_gpu::{AudioGroup0Resources, GROUP0_WGSL_HEADER};
-use crate::displays::controller::{
-    DiegeticBounceLight, DisplayController, DisplayProvider, BEZEL_SAFE_INSET_PX,
-};
+use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::controller::{DiegeticBounceLight, DisplayController, DisplayProvider};
 use crate::glb_scene::GlbScene;
 
 pub const W16_DISP_W: u32 = 1536;
 pub const W16_DISP_H: u32 = 512;
 
-const MAX_BUF_VEC4: usize = 1600; // 64-vec4 Rolly azimuth buffer (kept aligned to shared storage layout)
-const BANDS_64: usize = 64;
-const BANDS_32: usize = 32;
-const SPECTRAL_TILT_DB_PER_OCT: f32 = 1.75;
-
 #[inline]
 pub fn sanitize_signed_zero(val: f32) -> f32 {
     let v = fin0(val);
     if v.abs() < 0.05 { 0.0 } else { v }
-}
-
-fn pack_ascii8(text: &str) -> [u32; 4] {
-    let mut b = [b' '; 8];
-    for (i, ch) in text.bytes().take(8).enumerate() {
-        b[i] = ch;
-    }
-    [
-        (b[0] as u32) | ((b[1] as u32) << 16),
-        (b[2] as u32) | ((b[3] as u32) << 16),
-        (b[4] as u32) | ((b[5] as u32) << 16),
-        (b[6] as u32) | ((b[7] as u32) << 16),
-    ]
 }
 
 /// IEC 61672 A-weighting offset (dB) for 1/3-octave RTA weighting.
@@ -50,45 +26,6 @@ pub fn iec_a_weighting_db(freq_hz: f32) -> f32 {
     20.0 * ra.max(1.0e-9).log10() + 2.0
 }
 
-fn sample_log_lr(snap: &AudioFrameSnapshot, u01: f32) -> (f32, f32, f32) {
-    let u = u01.clamp(0.0, 1.0);
-    let freq_hz = 20.0 * 1000.0_f32.powf(u);
-    let oct_from_1k = (freq_hz / 1000.0).log2();
-    let tilt_gain = 10.0_f32.powf((SPECTRAL_TILT_DB_PER_OCT * oct_from_1k) / 20.0);
-    let f_pos = u * 127.0;
-    let i0 = (f_pos.floor() as usize).min(127);
-    let i1 = (i0 + 1).min(127);
-    let t = f_pos - i0 as f32;
-    let l = fin0(snap.bands_128_l[i0]) * (1.0 - t) + fin0(snap.bands_128_l[i1]) * t;
-    let r = fin0(snap.bands_128_r[i0]) * (1.0 - t) + fin0(snap.bands_128_r[i1]) * t;
-    (
-        freq_hz,
-        (l * tilt_gain).clamp(0.0, 1.15),
-        (r * tilt_gain).clamp(0.0, 1.15),
-    )
-}
-
-fn update_peak_hold(
-    level: f32,
-    peak: &mut f32,
-    timer: &mut f32,
-    hold_sec: f32,
-    fall_rate: f32,
-    dt: f32,
-    freeze: bool,
-) {
-    if level >= *peak {
-        *peak = level;
-        *timer = hold_sec;
-    } else if !freeze {
-        if *timer > 0.0 {
-            *timer = (*timer - dt).max(0.0);
-        } else {
-            *peak = (*peak - fall_rate * dt).max(level);
-        }
-    }
-}
-
 /// Estimates per-band RT60 (seconds, clamped `[0.2, 3.0]`) from smoothed energy decay slope.
 pub fn estimate_rt60_sec(prev_env: f32, curr_env: f32, dt_sec: f32) -> f32 {
     let dt = dt_sec.max(0.005);
@@ -100,6 +37,8 @@ pub fn estimate_rt60_sec(prev_env: f32, curr_env: f32, dt_sec: f32) -> f32 {
     }
 }
 
+/// Retired ABI-compatible uniform layout preserved after all Wave 16 consoles migrated
+/// to dedicated bespoke providers (`Up897ThermalProvider`, `OelSonyRollyProvider`, etc.).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct Wave16FlagshipUniform {
@@ -113,96 +52,20 @@ pub struct Wave16FlagshipUniform {
     pub label_d: [u32; 4],
 }
 
-fn make_compute_pipe(
-    device: &wgpu::Device,
-    audio_group0: &AudioGroup0Resources,
-    bgl1: &wgpu::BindGroupLayout,
-    label: &str,
-    src: &str,
-) -> wgpu::ComputePipeline {
-    let full_src = format!("{GROUP0_WGSL_HEADER}\n{src}");
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(full_src.into()),
-    });
-    let layout = audio_group0.create_preset_pipeline_layout(device, &[bgl1]);
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some(label),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some("main"),
-        compilation_options: Default::default(),
-        cache: None,
-    })
-}
-
-/// Modular `DisplayProvider` hosting the remaining Wave 16 Group 03E Flagship console (`SonyRollyKinetic`).
-pub struct Wave16FlagshipProvider {
-    bgl: wgpu::BindGroupLayout,
-    pipe_rolly: wgpu::ComputePipeline,
-}
+/// Retired zero-pipeline stub retained after `SonyRollyKinetic` (the final Wave 16 variant)
+/// migrated to dedicated `OelSonyRollyProvider`. Allocates zero GPU pipelines and returns `false`
+/// from `DisplayProvider::supports`.
+pub struct Wave16FlagshipProvider;
 
 impl Wave16FlagshipProvider {
-    pub fn new(device: &wgpu::Device, audio_group0: &AudioGroup0Resources) -> Self {
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sonora_wave16_flagship_bgl"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
-
-        let pipe_rolly = make_compute_pipe(
-            device,
-            audio_group0,
-            &bgl,
-            "sony_rolly_kinetic",
-            include_str!("../shaders/sony_rolly_kinetic.wgsl"),
-        );
-
-        Self { bgl, pipe_rolly }
-    }
-
-    fn pipeline_for(&self, _kind: HardwareDisplayKind) -> wgpu::ComputePipeline {
-        self.pipe_rolly.clone()
+    pub fn new(_device: &wgpu::Device, _audio_group0: &AudioGroup0Resources) -> Self {
+        Self
     }
 }
 
 impl DisplayProvider for Wave16FlagshipProvider {
-    fn supports(&self, kind: HardwareDisplayKind) -> bool {
-        kind.is_wave16_flagship_console()
-            && kind != HardwareDisplayKind::TechnicsSh8066Touch
-            && kind != HardwareDisplayKind::SansuiSe9Servo
-            && kind != HardwareDisplayKind::KlarkDn60Rt60
-            && kind != HardwareDisplayKind::SonyUp897Thermal
+    fn supports(&self, _kind: HardwareDisplayKind) -> bool {
+        false
     }
 
     fn create_controller(
@@ -210,391 +73,64 @@ impl DisplayProvider for Wave16FlagshipProvider {
         device: &wgpu::Device,
         _queue: &wgpu::Queue,
         _audio_group0: &AudioGroup0Resources,
-        kind: HardwareDisplayKind,
+        _kind: HardwareDisplayKind,
     ) -> Box<dyn DisplayController> {
         let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("sonora_wave16_display_tex"),
+            label: Some("sonora_wave16_retired_stub"),
             size: wgpu::Extent3d {
-                width: W16_DISP_W,
-                height: W16_DISP_H,
+                width: 1,
+                height: 1,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("sonora_wave16_uniform"),
-            size: std::mem::size_of::<Wave16FlagshipUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let data_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("sonora_wave16_data"),
-            size: (MAX_BUF_VEC4 * 16) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sonora_wave16_bg"),
-            layout: &self.bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: data_buf.as_entire_binding(),
-                },
-            ],
-        });
-        let vram_bytes = (W16_DISP_W * W16_DISP_H) as u64 * 8
-            + std::mem::size_of::<Wave16FlagshipUniform>() as u64
-            + (MAX_BUF_VEC4 * 16) as u64;
-
-        let _ = BEZEL_SAFE_INSET_PX;
-        Box::new(Wave16FlagshipController {
-            kind,
-            width: W16_DISP_W,
-            height: W16_DISP_H,
-            bgl: self.bgl.clone(),
-            pipeline: self.pipeline_for(kind),
-            _tex: tex,
-            view,
-            uniform_buf,
-            data_buf,
-            bind_group,
-            vram_bytes,
-            time_sec: 0.0,
-            silence_sec: 0.0,
-            master_volume_norm: 0.5,
-            hold_toggle: false,
-            mode_toggle: false,
-            dsp_graphic_eq: [0.0; 10],
-            // Rolly params
-            rolly_wing_gain: 1.15,
-            rolly_oel_palette: 0,
-            rolly_ring_focus: 0.45,
-            // Shared physics state
-            smooth_l: [0.0; BANDS_64],
-            smooth_r: [0.0; BANDS_64],
-            peak_l: [0.0; BANDS_64],
-            peak_r: [0.0; BANDS_64],
-            timer_l: [0.0; BANDS_64],
-            timer_r: [0.0; BANDS_64],
-            wing_angle_l: 0.14,
-            wing_angle_r: 0.14,
-            gpu_buf: vec![[0.0_f32; 4]; MAX_BUF_VEC4],
-            last_bounce: DiegeticBounceLight::default(),
-        })
+        Box::new(Wave16FlagshipController { _tex: tex, view })
     }
 }
 
+/// Retired zero-VRAM placeholder controller matching `Wave16FlagshipProvider`.
 pub struct Wave16FlagshipController {
-    kind: HardwareDisplayKind,
-    width: u32,
-    height: u32,
-    bgl: wgpu::BindGroupLayout,
-    pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
-    uniform_buf: wgpu::Buffer,
-    data_buf: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
-    vram_bytes: u64,
-    time_sec: f32,
-    silence_sec: f32,
-    master_volume_norm: f32,
-    hold_toggle: bool,
-    mode_toggle: bool,
-    dsp_graphic_eq: [f32; 10],
-    // Rolly
-    rolly_wing_gain: f32,
-    rolly_oel_palette: usize,
-    rolly_ring_focus: f32,
-    // Runtime buffers
-    smooth_l: [f32; BANDS_64],
-    smooth_r: [f32; BANDS_64],
-    peak_l: [f32; BANDS_64],
-    peak_r: [f32; BANDS_64],
-    timer_l: [f32; BANDS_64],
-    timer_r: [f32; BANDS_64],
-    wing_angle_l: f32,
-    wing_angle_r: f32,
-    gpu_buf: Vec<[f32; 4]>,
-    last_bounce: DiegeticBounceLight,
-}
-
-impl Wave16FlagshipController {
-    fn update_rolly(
-        &mut self,
-        queue: &wgpu::Queue,
-        scene: Option<&mut GlbScene>,
-        dt: f32,
-        snap: &AudioFrameSnapshot,
-    ) -> Wave16FlagshipUniform {
-        let alpha = 1.0 - (-dt * 15.0).exp();
-        let mut avg = 0.0_f32;
-        let mut side_sum = 0.0_f32;
-        let mut mid_sum = 0.0_f32;
-        let mut sub_l_sq = 0.0_f32;
-        let mut sub_r_sq = 0.0_f32;
-        let mut sub_lr = 0.0_f32;
-
-        for bi in 0..BANDS_32 {
-            let u = bi as f32 / (BANDS_32 - 1) as f32;
-            let (freq_hz, el, er) = sample_log_lr(snap, u);
-            self.smooth_l[bi] += (el - self.smooth_l[bi]) * alpha;
-            self.smooth_r[bi] += (er - self.smooth_r[bi]) * alpha;
-            update_peak_hold(
-                self.smooth_l[bi],
-                &mut self.peak_l[bi],
-                &mut self.timer_l[bi],
-                0.70,
-                0.30,
-                dt,
-                self.hold_toggle,
-            );
-            update_peak_hold(
-                self.smooth_r[bi],
-                &mut self.peak_r[bi],
-                &mut self.timer_r[bi],
-                0.70,
-                0.30,
-                dt,
-                self.hold_toggle,
-            );
-            let m = 0.5 * (self.smooth_l[bi] + self.smooth_r[bi]);
-            let s = (self.smooth_l[bi] - self.smooth_r[bi]).abs();
-            avg += m;
-            mid_sum += m;
-            side_sum += s;
-            if freq_hz <= 130.0 {
-                sub_l_sq += self.smooth_l[bi] * self.smooth_l[bi];
-                sub_r_sq += self.smooth_r[bi] * self.smooth_r[bi];
-                sub_lr += self.smooth_l[bi] * self.smooth_r[bi];
-            }
-            self.gpu_buf[bi] = [
-                self.smooth_l[bi],
-                self.peak_l[bi],
-                self.smooth_r[bi],
-                self.peak_r[bi],
-            ];
-        }
-        avg /= BANDS_32 as f32;
-        let mid_rms = mid_sum / BANDS_32 as f32;
-        let side_rms = side_sum / BANDS_32 as f32;
-        let sub_corr = (sub_lr / (sub_l_sq * sub_r_sq).sqrt().max(1.0e-5)).clamp(-1.0, 1.0);
-        let beat_p = fin0(snap.downbeat_pulse).max(fin0(snap.fast_transient)).clamp(0.0, 1.0);
-
-        // 32-sector polar azimuth plume & harmonic beat-pulse rings
-        for si in 0..32 {
-            let ang = (si as f32 / 32.0) * std::f32::consts::TAU - std::f32::consts::PI;
-            let wave_l = (ang.cos().max(0.0)) * self.smooth_l[si];
-            let wave_r = ((-ang.cos()).max(0.0)) * self.smooth_r[si];
-            let az_m = (0.28 + 0.72 * (wave_l + wave_r + 0.35 * self.smooth_l[(si * 3) % 32]))
-                .clamp(0.0, 1.0);
-            let cqt_i = (si * 84 / 32).min(83);
-            let hm = (fin0(snap.cqt_harmonic_84[cqt_i]) + 0.16 * beat_p).clamp(0.0, 1.0);
-            self.gpu_buf[32 + si] = [az_m, hm, sub_corr, beat_p];
-        }
-
-        // Articulate physical opposing acoustic wing hoods on Sony Rolly studio core
-        let wing_l_tgt = (0.12 + (side_rms * 2.1 + mid_rms * 0.55) * self.rolly_wing_gain)
-            .clamp(0.0, 0.92);
-        let wing_r_tgt = (0.12 + (side_rms * 2.1 + mid_rms * 0.55 + beat_p * 0.18) * self.rolly_wing_gain)
-            .clamp(0.0, 0.92);
-        let wa = 1.0 - (-dt * 10.0).exp();
-        self.wing_angle_l += (wing_l_tgt - self.wing_angle_l) * wa;
-        self.wing_angle_r += (wing_r_tgt - self.wing_angle_r) * wa;
-
-        if let Some(sc) = scene {
-            if sc.control_manual_value("Wing_Left").is_none() {
-                let _ = sc.set_node_rotation(queue, "Wing_Left", Quat::from_rotation_z(self.wing_angle_l * 0.58));
-                let _ = sc.set_node_translation(queue, "Wing_Left", Vec3::new(self.wing_angle_l * 0.011, 0.0, 0.0));
-            }
-            if sc.control_manual_value("Wing_Right").is_none() {
-                let _ = sc.set_node_rotation(queue, "Wing_Right", Quat::from_rotation_z(self.wing_angle_r * 0.58));
-                let _ = sc.set_node_translation(queue, "Wing_Right", Vec3::new(self.wing_angle_r * 0.011, 0.0, 0.0));
-            }
-        }
-
-        let pal_lbl = match self.rolly_oel_palette {
-            0 => "OEL WHT",
-            1 => "CYN-VLT",
-            _ => "WRM GLD",
-        };
-        let bounce_rgb = match self.rolly_oel_palette {
-            0 => [0.76, 0.90, 1.00],
-            1 => [0.42, 0.62, 1.00],
-            _ => [1.00, 0.72, 0.28],
-        };
-        self.last_bounce = DiegeticBounceLight {
-            pos_radius: [0.0, -0.012, 0.088, 0.24],
-            color_power: [bounce_rgb[0], bounce_rgb[1], bounce_rgb[2], 0.15 + 0.50 * avg],
-        };
-
-        Wave16FlagshipUniform {
-            params_a: [
-                self.rolly_wing_gain,
-                self.rolly_oel_palette as f32,
-                self.rolly_ring_focus,
-                if self.mode_toggle { 1.0 } else { 0.0 },
-            ],
-            params_b: [self.time_sec, self.wing_angle_l, self.wing_angle_r, sub_corr],
-            aux_a: [mid_rms, side_rms, beat_p, avg],
-            label_a: pack_ascii8(pal_lbl),
-            label_b: pack_ascii8(&format!("WNG {:3.0}%", self.wing_angle_l * 100.0)),
-            label_c: pack_ascii8(&format!("C {:+4.2}", sanitize_signed_zero(sub_corr))),
-            label_d: pack_ascii8(&format!("RNG {:3.0}%", self.rolly_ring_focus * 100.0)),
-            ..Default::default()
-        }
-    }
 }
 
 impl DisplayController for Wave16FlagshipController {
     fn dispatch_compute(
         &mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        audio_group0: &AudioGroup0Resources,
-        scene: Option<&mut GlbScene>,
-        snap: &AudioFrameSnapshot,
-        dt_sec: f32,
+        _queue: &wgpu::Queue,
+        _encoder: &mut wgpu::CommandEncoder,
+        _audio_group0: &AudioGroup0Resources,
+        _scene: Option<&mut GlbScene>,
+        _snap: &AudioFrameSnapshot,
+        _dt_sec: f32,
     ) {
-        let dt = dt_sec.clamp(0.001, 0.1);
-        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
-        self.time_sec += dt * _t_scale;
-        if crate::displays::controller::is_snapshot_silent(snap) {
-            self.silence_sec += dt;
-        } else {
-            self.silence_sec = 0.0;
-        }
-        if self.silence_sec > 0.10 {
-            let damp = (-dt / 0.040).exp();
-            crate::displays::controller::damp_slice_f32(&mut self.smooth_l, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.smooth_r, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.peak_l, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.peak_r, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.timer_l, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.timer_r, damp);
-            self.wing_angle_l *= damp; if self.wing_angle_l.abs() < 1.0e-4 { self.wing_angle_l = 0.0; }
-            self.wing_angle_r *= damp; if self.wing_angle_r.abs() < 1.0e-4 { self.wing_angle_r = 0.0; }
-        }
-
-        let u = match self.kind {
-            HardwareDisplayKind::SonyRollyKinetic => self.update_rolly(queue, scene, dt, snap),
-            _ => Wave16FlagshipUniform::default(),
-        };
-
-        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
-        queue.write_buffer(&self.data_buf, 0, bytemuck::cast_slice(&self.gpu_buf));
-
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("sonora_wave16_compute_pass"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &audio_group0.bind_group, &[]);
-        pass.set_bind_group(1, &self.bind_group, &[]);
-        pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(16), 1);
     }
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
     }
 
-    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
-        let w = width.max(320);
-        let h = height.max(200);
-        if self.width == w && self.height == h {
-            return 0;
-        }
-        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
-        let (tex, view, new_bytes) =
-            crate::displays::controller::create_display_target(device, "sonora_wave16_native", w, h);
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sonora_wave16_native_bg"),
-            layout: &self.bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: self.uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.data_buf.as_entire_binding(),
-                },
-            ],
-        });
-        self._tex = tex;
-        self.view = view;
-        self.bind_group = bg;
-        self.width = w;
-        self.height = h;
-        let delta = new_bytes as i64 - old_bytes as i64;
-        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
-        delta
+    fn ensure_resolution(&mut self, _device: &wgpu::Device, _width: u32, _height: u32) -> i64 {
+        0
     }
 
     fn active_vram_bytes(&self) -> u64 {
-        self.vram_bytes
+        0
     }
 
-    fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
-        for &(id, val) in params {
-            match (id, val) {
-                ("rolly_wing_gain", PresetParamValue::Float(v)) => {
-                    self.rolly_wing_gain = fin0(v).clamp(0.40, 2.00);
-                }
-                ("rolly_oel_palette", PresetParamValue::Choice(i)) => {
-                    self.rolly_oel_palette = i.min(2);
-                }
-                ("rolly_ring_focus", PresetParamValue::Float(v)) => {
-                    self.rolly_ring_focus = fin0(v).clamp(0.0, 1.0);
-                }
-                _ => {}
-            }
-        }
-    }
+    fn apply_preset_params(&mut self, _params: &[(&str, PresetParamValue)]) {}
 
-    fn sync_dsp_state(&mut self, state: &DspChainState) {
-        self.hold_toggle = state.dbfb_enabled;
-        self.mode_toggle = state.soundfield.venue != SoundfieldVenue::Bypass;
-        self.dsp_graphic_eq = state.graphic_eq_db;
-    }
-
-    fn set_master_volume_norm(&mut self, norm: f32) {
-        self.master_volume_norm = norm.clamp(0.0, 1.0);
-    }
+    fn sync_dsp_state(&mut self, _state: &DspChainState) {}
 
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
-        self.last_bounce
-    }
-
-    fn debug_param_summary(&self) -> Vec<(String, f32)> {
-        match self.kind {
-            HardwareDisplayKind::SonyRollyKinetic => vec![
-                ("rolly_wing_gain".into(), self.rolly_wing_gain),
-                ("rolly_oel_palette".into(), self.rolly_oel_palette as f32),
-                ("rolly_ring_focus".into(), self.rolly_ring_focus),
-            ],
-            _ => Vec::new(),
-        }
+        DiegeticBounceLight::default()
     }
 }
 
@@ -624,34 +160,12 @@ mod tests {
     }
 
     #[test]
-    fn wave16_wgsl_shaders_avoid_reserved_identifiers() {
-        let reserved = [
-            "target", "filter", "mod", "ref", "sample", "matrix", "active", "char", "final",
-            "from", "self", "type", "override", "box", "match",
-        ];
-        let shaders = [
-            ("sony_up897_thermal", include_str!("../shaders/sony_up897_thermal.wgsl")),
-            ("sony_rolly_kinetic", include_str!("../shaders/sony_rolly_kinetic.wgsl")),
-        ];
-        for (name, src) in shaders {
-            for line in src.lines() {
-                let code = line.split("//").next().unwrap_or("");
-                for kw in reserved {
-                    let needle_let = format!("let {kw} ");
-                    let needle_var = format!("var {kw} ");
-                    let needle_let_c = format!("let {kw}:");
-                    let needle_var_c = format!("var {kw}:");
-                    let needle_fn = format!("fn {kw}(");
-                    assert!(
-                        !code.contains(&needle_let)
-                            && !code.contains(&needle_var)
-                            && !code.contains(&needle_let_c)
-                            && !code.contains(&needle_var_c)
-                            && !code.contains(&needle_fn),
-                        "{name}.wgsl uses reserved WGSL identifier '{kw}' in: {code}"
-                    );
-                }
-            }
-        }
+    fn retired_wave16_provider_supports_no_variants() {
+        let stub = Wave16FlagshipProvider;
+        assert!(!stub.supports(HardwareDisplayKind::SonyRollyKinetic));
+        assert!(!stub.supports(HardwareDisplayKind::SonyUp897Thermal));
+        assert!(!stub.supports(HardwareDisplayKind::KlarkDn60Rt60));
+        assert!(!stub.supports(HardwareDisplayKind::SansuiSe9Servo));
+        assert!(!stub.supports(HardwareDisplayKind::TechnicsSh8066Touch));
     }
 }

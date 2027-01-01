@@ -4,6 +4,7 @@ pub mod faceplate_kenwood_kdc;
 pub mod faceplate_mhc_99es;
 pub mod faceplate_seq_333;
 pub mod faceplate_seq_411;
+pub mod faceplate_sony_rolly;
 pub mod faceplate_sony_xrc900;
 pub mod faceplate_str_av850;
 pub mod faceplate_str_d1011s;
@@ -55,6 +56,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
     matches!(
         preset_id,
         "sony-up897-thermal"
+            | "sony-rolly-kinetic"
             | "hw-sony-str-d1011s"
             | "hw-sony-mhc-99es"
             | "hw-str-av850"
@@ -89,6 +91,14 @@ pub fn create_bespoke_faceplate(
     match preset_id {
         "sony-up897-thermal" => Some(Box::new(
             faceplate_up897::SonyUp897Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
+        "sony-rolly-kinetic" => Some(Box::new(
+            faceplate_sony_rolly::SonyRollyFaceplate::new_with_cache(
                 device,
                 queue,
                 decal_cache,
@@ -531,9 +541,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_twenty_bespoke_units() {
+    fn registry_covers_all_twenty_one_bespoke_units() {
         for id in [
             "sony-up897-thermal",
+            "sony-rolly-kinetic",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",

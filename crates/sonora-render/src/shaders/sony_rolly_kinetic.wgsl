@@ -1,121 +1,58 @@
-// sony-rolly-kinetic — Panoramic Micro-OEL Bilateral Spectrum & M/S Wing Aperture Polar Orrery
-// Resolution: 1536 x 512 Rgba16Float. Compiled with GROUP0_WGSL_HEADER prepended.
+// sony-rolly-kinetic — Sony Rolly SEP-10BT Panoramic Micro-OEL Bilateral Spectrum & 360-Deg Polar Orrery
+// 1:1 resolution-proportional layout up to 8192 x 4320. Compiled with GROUP0_WGSL_HEADER prepended.
+// Strict silence gate: zero emission when sig_gate == 0.0 (dark unlit smoked OEL glass).
 
-const BEZEL_SAFE_INSET_PX: f32 = 24.0;
 const BAND_CNT: u32 = 32u;
 const TWO_PI: f32 = 6.28318530718;
+const PI: f32 = 3.14159265359;
 
-struct Wave16FlagshipUniform {
-    params_a: vec4<f32>, // [wing_gain, oel_palette (0..2), ring_focus (0..1), choreo_on]
-    params_b: vec4<f32>, // [time_sec, wing_angle_l, wing_angle_r, sub_corr (-1..+1)]
-    aux_a: vec4<f32>,    // [mid_rms, side_rms, beat_pulse, avg_energy]
-    aux_b: vec4<f32>,
-    label_a: vec4<u32>,
-    label_b: vec4<u32>,
-    label_c: vec4<u32>,
-    label_d: vec4<u32>,
+struct OelSonyRollyUniform {
+    canvas: vec4<f32>,            // [tw, th, hdr_h, ftr_h]
+    left_spec_rect: vec4<f32>,    // [x, y, w, h]
+    right_spec_rect: vec4<f32>,   // [x, y, w, h]
+    center_panel_rect: vec4<f32>, // [x, y, w, h]
+    orrery_circle: vec4<f32>,     // [cx, cy, r_outer, r_arc]
+    corr_bar_rect: vec4<f32>,     // [x, y, w, h]
+    badges: array<vec4<f32>, 4>,  // [x0, y0, x1, y1]
+    params_a: vec4<f32>,          // [wing_gain, oel_palette, ring_focus, dimmer_gain]
+    state_a: vec4<f32>,           // [wing_angle_l, wing_angle_r, sub_corr, sig_gate]
+    state_b: vec4<f32>,           // [beat_pulse, avg_energy, power_on_01, wing_hold_01]
 };
 
 @group(1) @binding(0) var t_out: texture_storage_2d<rgba16float, write>;
-@group(1) @binding(1) var<uniform> u_w16: Wave16FlagshipUniform;
-// [0..32): mirrored bilateral L/R spectrum [env_l, peak_l, env_r, peak_r]
-// [32..64): 32-sector polar orrery [azimuth_mag, harmonic_ring, phase_val, beat_wave]
+@group(1) @binding(1) var<uniform> u_rolly: OelSonyRollyUniform;
+// [0..32): bilateral L/R spectrum [env_l, peak_l, env_r, peak_r]
+// [32..64): 32-sector polar orrery [az_mag, harm_ring, sub_corr, beat_pulse]
 @group(1) @binding(2) var<storage, read> data_buf: array<vec4<f32>>;
+@group(1) @binding(3) var t_ink: texture_2d<f32>;
 
 fn safe01(x: f32) -> f32 {
     if (!(x == x) || abs(x) > 1000.0) { return 0.0; }
     return clamp(x, 0.0, 1.0);
 }
 
-fn pick_u32_4(v: vec4<u32>, idx: i32) -> u32 {
-    switch (idx) {
-        case 0: { return v.x; }
-        case 1: { return v.y; }
-        case 2: { return v.z; }
-        default: { return v.w; }
-    }
+fn srgb_ch_to_lin(c: f32) -> f32 {
+    let v = clamp(c, 0.0, 1.0);
+    return select(pow((v + 0.055) / 1.055, 2.4), v / 12.92, v <= 0.04045);
 }
 
-fn glyph_bits(code: u32) -> vec2<u32> {
-    switch (code) {
-        case 35u: { return vec2<u32>(0x0A1F0A0Au, 0x0A0A1Fu); }
-        case 37u: { return vec2<u32>(0x04021919u, 0x131308u); }
-        case 43u: { return vec2<u32>(0x1F040400u, 0x000404u); }
-        case 45u: { return vec2<u32>(0x1F000000u, 0x000000u); }
-        case 46u: { return vec2<u32>(0x00000000u, 0x0C0C00u); }
-        case 47u: { return vec2<u32>(0x04020101u, 0x101008u); }
-        case 48u: { return vec2<u32>(0x1513110Eu, 0x0E1119u); }
-        case 49u: { return vec2<u32>(0x04040C04u, 0x0E0404u); }
-        case 50u: { return vec2<u32>(0x0201110Eu, 0x1F0804u); }
-        case 51u: { return vec2<u32>(0x0204021Fu, 0x0E1101u); }
-        case 52u: { return vec2<u32>(0x120A0602u, 0x02021Fu); }
-        case 53u: { return vec2<u32>(0x011E101Fu, 0x0E1101u); }
-        case 54u: { return vec2<u32>(0x1E100806u, 0x0E1111u); }
-        case 55u: { return vec2<u32>(0x0402011Fu, 0x080808u); }
-        case 56u: { return vec2<u32>(0x0E11110Eu, 0x0E1111u); }
-        case 57u: { return vec2<u32>(0x0F11110Eu, 0x0C0201u); }
-        case 58u: { return vec2<u32>(0x000C0C00u, 0x000C0Cu); }
-        case 65u: { return vec2<u32>(0x1F11110Eu, 0x111111u); }
-        case 66u: { return vec2<u32>(0x1E11111Eu, 0x1E1111u); }
-        case 67u: { return vec2<u32>(0x1010110Eu, 0x0E1110u); }
-        case 68u: { return vec2<u32>(0x1111121Cu, 0x1C1211u); }
-        case 69u: { return vec2<u32>(0x1E10101Fu, 0x1F1010u); }
-        case 70u: { return vec2<u32>(0x1E10101Fu, 0x101010u); }
-        case 71u: { return vec2<u32>(0x1710110Eu, 0x0F1111u); }
-        case 72u: { return vec2<u32>(0x1F111111u, 0x111111u); }
-        case 73u: { return vec2<u32>(0x0404040Eu, 0x0E0404u); }
-        case 75u: { return vec2<u32>(0x18141211u, 0x111214u); }
-        case 76u: { return vec2<u32>(0x10101010u, 0x1F1010u); }
-        case 77u: { return vec2<u32>(0x15151B11u, 0x111111u); }
-        case 78u: { return vec2<u32>(0x13151911u, 0x111111u); }
-        case 79u: { return vec2<u32>(0x1111110Eu, 0x0E1111u); }
-        case 80u: { return vec2<u32>(0x1E11111Eu, 0x101010u); }
-        case 82u: { return vec2<u32>(0x1E11111Eu, 0x111214u); }
-        case 83u: { return vec2<u32>(0x0E10110Eu, 0x0E1101u); }
-        case 84u: { return vec2<u32>(0x0404041Fu, 0x040404u); }
-        case 85u: { return vec2<u32>(0x11111111u, 0x0E1111u); }
-        case 86u: { return vec2<u32>(0x11111111u, 0x040A11u); }
-        case 87u: { return vec2<u32>(0x15111111u, 0x111B15u); }
-        case 89u: { return vec2<u32>(0x04040A11u, 0x040404u); }
-        case 98u: { return vec2<u32>(0x111E1010u, 0x1E1111u); }
-        case 100u: { return vec2<u32>(0x110F0101u, 0x0F1111u); }
-        case 107u: { return vec2<u32>(0x14121010u, 0x121418u); }
-        case 120u: { return vec2<u32>(0x000A1100u, 0x110A04u); }
-        case 122u: { return vec2<u32>(0x04021F00u, 0x1F0804u); }
-        default: { return vec2<u32>(0u, 0u); }
-    }
+fn aces_inv_ch(y_in: f32) -> f32 {
+    let y = clamp(y_in, 0.0, 0.90);
+    let a = 2.51 - 2.43 * y;
+    let b = 0.03 - 0.59 * y;
+    let c = -0.14 * y;
+    return clamp((-b + sqrt(max(b * b - 4.0 * a * c, 0.0))) / max(2.0 * a, 1.0e-5), 0.0, 2.4);
 }
 
-fn sample_glyph_px(code: u32, col_i: i32, row_i: i32) -> f32 {
-    if (col_i < 0 || col_i > 4 || row_i < 0 || row_i > 6) { return 0.0; }
-    let bits = glyph_bits(code);
-    let byte_v = select((bits.y >> (u32(row_i - 4) * 8u)) & 0xFFu, (bits.x >> (u32(row_i) * 8u)) & 0xFFu, row_i < 4);
-    return select(0.0, 1.0, ((byte_v >> u32(4 - col_i)) & 1u) == 1u);
+fn srgb_to_hdr(cs: vec3<f32>) -> vec3<f32> {
+    let lin = vec3<f32>(srgb_ch_to_lin(cs.r), srgb_ch_to_lin(cs.g), srgb_ch_to_lin(cs.b));
+    return vec3<f32>(aces_inv_ch(lin.r), aces_inv_ch(lin.g), aces_inv_ch(lin.b));
 }
 
-fn draw_packed8(px: f32, py: f32, ox: f32, oy: f32, sc: f32, packed: vec4<u32>) -> f32 {
-    let pitch = 6.0 * sc;
-    let lx = px - ox;
-    let ly = py - oy;
-    if (lx < 0.0 || ly < 0.0 || ly >= 7.0 * sc) { return 0.0; }
-    let ci = i32(floor(lx / pitch));
-    if (ci < 0 || ci >= 8) { return 0.0; }
-    let cx = lx - f32(ci) * pitch;
-    if (cx >= 5.0 * sc) { return 0.0; }
-    let word = pick_u32_4(packed, ci >> 1);
-    let code = select((word >> 16u) & 0xFFFFu, word & 0xFFFFu, (ci & 1) == 0);
-    return sample_glyph_px(code, i32(floor(cx / sc)), i32(floor(ly / sc)));
-}
-
-fn pack2(a: u32, b: u32) -> u32 { return a | (b << 16u); }
-
-fn draw_frame_box(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32, edge_col: vec3<f32>, cur_col: vec3<f32>) -> vec3<f32> {
-    if (px >= x0 && px <= x1 && py >= y0 && py <= y1) {
-        let on_edge = abs(px - x0) < 1.15 || abs(px - x1) < 1.15 || abs(py - y0) < 1.15 || abs(py - y1) < 1.15;
-        let plate = mix(cur_col * 0.18, vec3<f32>(0.008, 0.012, 0.020), 0.90);
-        return select(plate, edge_col, on_edge);
-    }
-    return cur_col;
+fn load_ink(ix: i32, iy: i32) -> f32 {
+    let d = textureDimensions(t_ink);
+    if (ix < 0 || ix >= i32(d.x) || iy < 0 || iy >= i32(d.y)) { return 0.0; }
+    return clamp(textureLoad(t_ink, vec2<i32>(ix, iy), 0).r, 0.0, 1.0);
 }
 
 @compute @workgroup_size(16, 16)
@@ -123,190 +60,221 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let w = f32(dims.x);
-    let h = f32(dims.y);
+    // Dark unlit smoked OEL glass baseline.
+    let bg_hdr = srgb_to_hdr(vec3<f32>(0.015, 0.019, 0.026));
+    let power_on = u_rolly.state_b.z > 0.5;
+    let dimmer = clamp(u_rolly.params_a.w, 0.0, 1.25);
+    let sig_gate = safe01(u_rolly.state_a.w);
+    let emit_gate = sig_gate * dimmer * select(0.0, 1.0, power_on);
+
+    // Strict digital silence gate: zero OEL emission, zero rings/dots/bars/text.
+    if (emit_gate <= 1.0e-5) {
+        textureStore(t_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(bg_hdr, 1.0));
+        return;
+    }
+
     let px = f32(gid.x) + 0.5;
     let py = f32(gid.y) + 0.5;
+    let w = max(u_rolly.canvas.x, 1.0);
+    let h = max(u_rolly.canvas.y, 1.0);
+    let ink = load_ink(i32(gid.x), i32(gid.y));
 
-    let x0 = BEZEL_SAFE_INSET_PX;
-    let x1 = w - BEZEL_SAFE_INSET_PX;
-    let y0 = BEZEL_SAFE_INSET_PX;
-    let y1 = h - BEZEL_SAFE_INSET_PX;
+    let pal = u_rolly.params_a.y;
+    let ring_focus = safe01(u_rolly.params_a.z);
+    let wing_l = safe01(u_rolly.state_a.x);
+    let wing_r = safe01(u_rolly.state_a.y);
+    let sub_corr = clamp(u_rolly.state_a.z, -1.0, 1.0);
+    let beat_p = safe01(u_rolly.state_b.x);
+    let avg_e = safe01(u_rolly.state_b.y);
+    let wing_hold = u_rolly.state_b.w > 0.5;
 
-    let pal = u_w16.params_a.y;
-    let ring_focus = clamp(u_w16.params_a.z, 0.0, 1.0);
-    let wing_l = safe01(u_w16.params_b.y);
-    let wing_r = safe01(u_w16.params_b.z);
-    let sub_corr = clamp(u_w16.params_b.w, -1.0, 1.0);
-    let beat_p = safe01(u_w16.aux_a.z);
-
-    // 3 micro-OEL palettes: 0=MZ-RH1 Cold White, 1=Cyan-Violet, 2=Warm Gold
+    // 3 micro-OEL emission palettes: 0=Cold White, 1=Cyan-Violet, 2=Warm Gold
     var c_pri = vec3<f32>(0.88, 0.95, 1.00);
-    var c_sec = vec3<f32>(0.18, 0.88, 1.00);
+    var c_sec = vec3<f32>(0.22, 0.86, 1.00);
     if (pal > 0.5 && pal < 1.5) {
         c_pri = vec3<f32>(0.22, 0.94, 1.00);
         c_sec = vec3<f32>(0.68, 0.36, 1.00);
     } else if (pal >= 1.5) {
-        c_pri = vec3<f32>(1.00, 0.86, 0.44);
-        c_sec = vec3<f32>(1.00, 0.52, 0.18);
+        c_pri = vec3<f32>(1.00, 0.88, 0.44);
+        c_sec = vec3<f32>(1.00, 0.52, 0.16);
     }
 
-    // Crisp micro-OEL dot matrix obsidian backdrop
-    var col = vec3<f32>(0.005, 0.008, 0.014);
-    let oel_dot = (0.86 + 0.14 * sin(px * 1.65)) * (0.86 + 0.14 * sin(py * 1.65));
+    // Resolution-adaptive organic EL micro-dot matrix sheen.
+    let dot_pitch = max(h / 110.0, 1.2);
+    let oel_dot = (0.86 + 0.14 * sin((px / dot_pitch) * PI)) * (0.86 + 0.14 * sin((py / dot_pitch) * PI));
 
-    // Top 4 telemetry badges (left 2 + right 2 flanking center orrery)
-    let badge_y0 = y0;
-    let badge_y1 = y0 + 28.0;
-    let lw_b = 248.0;
-    col = draw_frame_box(px, py, x0, badge_y0, x0 + lw_b, badge_y1, c_pri * 0.72, col);
-    col = mix(col, vec3<f32>(0.92, 0.98, 1.00), draw_packed8(px, py, x0 + 18.0, badge_y0 + 7.0, 1.9, u_w16.label_a) * 0.96);
-    col = draw_frame_box(px, py, x0 + lw_b + 14.0, badge_y0, 540.0, badge_y1, c_sec * 0.72, col);
-    col = mix(col, c_sec, draw_packed8(px, py, x0 + lw_b + 32.0, badge_y0 + 7.0, 1.9, u_w16.label_b) * 0.96);
+    var em = vec3<f32>(0.0);
+    var in_badge = false;
+    var in_corr_box = false;
 
-    col = draw_frame_box(px, py, 996.0, badge_y0, 996.0 + lw_b, badge_y1, c_sec * 0.72, col);
-    col = mix(col, c_sec, draw_packed8(px, py, 996.0 + 18.0, badge_y0 + 7.0, 1.9, u_w16.label_c) * 0.96);
-    col = draw_frame_box(px, py, 996.0 + lw_b + 14.0, badge_y0, x1, badge_y1, c_pri * 0.72, col);
-    col = mix(col, vec3<f32>(0.92, 0.98, 1.00), draw_packed8(px, py, 996.0 + lw_b + 32.0, badge_y0 + 7.0, 1.9, u_w16.label_d) * 0.96);
+    // Top 4 telemetry badge frames (2 over left spectrum, 2 over right spectrum).
+    let bw_px = max(w * 0.0009, 1.0);
+    for (var bi_box: u32 = 0u; bi_box < 4u; bi_box = bi_box + 1u) {
+        let b = u_rolly.badges[bi_box];
+        if (px >= b.x && px <= b.z && py >= b.y && py <= b.w) {
+            in_badge = true;
+            let on_edge = abs(px - b.x) < bw_px || abs(px - b.z) < bw_px || abs(py - b.y) < bw_px || abs(py - b.w) < bw_px;
+            var edge_c = select(c_pri, c_sec, bi_box == 1u || bi_box == 2u);
+            if (bi_box == 1u && wing_hold) {
+                edge_c = vec3<f32>(1.00, 0.68, 0.18);
+            }
+            if (on_edge) {
+                em += edge_c * 0.62;
+            } else {
+                em += edge_c * 0.04;
+            }
+            em += mix(c_pri, vec3<f32>(1.0), 0.35) * ink * 0.96;
+        }
+    }
 
-    // Bilateral mirrored 32-band L/R micro-OEL spectrum analyzers (<= 0.84 vertical headroom)
-    let sp_y0 = y0 + 44.0;
-    let sp_y1 = y1 - 30.0;
-    let sp_h = max(sp_y1 - sp_y0, 1.0);
-    let l_x0 = x0;
-    let l_x1 = 540.0;
-    let r_x0 = 996.0;
-    let r_x1 = x1;
-
-    let in_l = px >= l_x0 && px <= l_x1 && py >= sp_y0 && py <= sp_y1;
-    let in_r = px >= r_x0 && px <= r_x1 && py >= sp_y0 && py <= sp_y1;
+    // Bilateral mirrored 32-band L/R micro-OEL spectrum analyzers.
+    let ls = u_rolly.left_spec_rect;
+    let rs = u_rolly.right_spec_rect;
+    let in_l = px >= ls.x && px <= ls.x + ls.z && py >= ls.y && py <= ls.y + ls.w;
+    let in_r = px >= rs.x && px <= rs.x + rs.z && py >= rs.y && py <= rs.y + rs.w;
     if (in_l || in_r) {
+        let sr = select(rs, ls, in_l);
+        let sp_h = max(sr.w, 1.0);
+        let gr_thick = max(sp_h * 0.004, 0.75);
         for (var gi: u32 = 1u; gi <= 3u; gi = gi + 1u) {
-            let gy = sp_y1 - sp_h * (f32(gi) * 0.25 * 0.84);
-            if (abs(py - gy) < 0.65) {
-                col += c_sec * 0.14;
+            let gy = sr.y + sp_h - sp_h * (f32(gi) * 0.25 * 0.90 + 0.08);
+            if (abs(py - gy) < gr_thick) {
+                em += c_sec * 0.16;
             }
         }
-        // Mirror around center orrery: low bands near center, high air bands outward
-        var u_mir = 0.0;
-        if (in_l) {
-            u_mir = clamp((l_x1 - px) / max(l_x1 - l_x0, 1.0), 0.0, 1.0);
-        } else {
-            u_mir = clamp((px - r_x0) / max(r_x1 - r_x0, 1.0), 0.0, 1.0);
-        }
+        // Mirror around center orrery: low bands near center, air bands outward.
+        let u_mir = select(
+            clamp((px - rs.x) / max(rs.z, 1.0), 0.0, 1.0),
+            clamp((ls.x + ls.z - px) / max(ls.z, 1.0), 0.0, 1.0),
+            in_l,
+        );
         let b_pos = u_mir * f32(BAND_CNT);
         let bi = u32(clamp(floor(b_pos), 0.0, f32(BAND_CNT - 1u)));
         let lx = fract(b_pos);
-        let bar_m = smoothstep(0.10, 0.20, lx) * (1.0 - smoothstep(0.80, 0.90, lx));
+        let bar_m = smoothstep(0.10, 0.22, lx) * (1.0 - smoothstep(0.78, 0.90, lx));
         let bv = data_buf[bi];
-        let env_v = select(safe01(bv.z), safe01(bv.x), in_l) * 0.84;
-        let pk_v = select(safe01(bv.w), safe01(bv.y), in_l) * 0.84;
-        let v_up = (sp_y1 - py) / sp_h;
+        let env_v = select(safe01(bv.z), safe01(bv.x), in_l) * 0.90;
+        let pk_v = select(safe01(bv.w), safe01(bv.y), in_l) * 0.90;
+        let v_up = (sr.y + sp_h - py) / sp_h;
 
-        if (v_up <= env_v && bar_m > 0.01) {
+        if (env_v > 0.004 && v_up <= env_v && bar_m > 0.01) {
             let seg_m = smoothstep(0.10, 0.26, fract(v_up * 26.0));
-            let b_col = mix(c_pri, c_sec, smoothstep(0.28, 0.82, v_up / 0.84));
-            col += b_col * bar_m * (0.52 + 0.72 * seg_m) * oel_dot;
+            let b_col = mix(c_pri, c_sec, smoothstep(0.26, 0.88, v_up / 0.90));
+            em += b_col * bar_m * (0.50 + 0.72 * seg_m) * oel_dot;
         }
-        if (pk_v > 0.02 && abs(v_up - pk_v) < 0.014 && bar_m > 0.01) {
-            col += vec3<f32>(1.0) * bar_m * 1.45;
+        let pk_half = max(0.014, 1.9 / sp_h);
+        if (pk_v > 0.012 && abs(v_up - pk_v) < pk_half && bar_m > 0.01) {
+            em += vec3<f32>(1.0, 0.98, 0.95) * bar_m * 1.40;
         }
     }
 
-    // CENTER: Mid/Side Wing Aperture & Phase Azimuth Polar Orrery
-    let cx = 768.0;
-    let cy = 248.0;
-    let dx = px - cx;
-    let dy = py - cy;
-    let dist = sqrt(dx * dx + dy * dy);
-    let ang = atan2(dy, dx);
-    let r_outer = 166.0;
+    // Center bay: 360-degree M/S wing-aperture polar orrery + sub-120 Hz correlation bar.
+    let cp = u_rolly.center_panel_rect;
+    let in_center = px >= cp.x && px <= cp.x + cp.z && py >= cp.y && py <= cp.y + cp.w;
+    if (in_center) {
+        let oc = u_rolly.orrery_circle;
+        let dx = px - oc.x;
+        let dy = py - oc.y;
+        let dist = sqrt(dx * dx + dy * dy);
+        let ang = atan2(dy, dx);
+        let r_outer = max(oc.z, 1.0);
+        let r_arc = max(oc.w, r_outer + 4.0);
+        let ring_w = max(r_outer * 0.0085, 0.85);
 
-    if (abs(dx) < 214.0 && py >= y0 && py <= y1) {
-        // Concentric calibration rings
-        if (abs(dist - r_outer * 0.36) < 0.9 || abs(dist - r_outer * 0.68) < 0.9 || abs(dist - r_outer) < 1.2) {
-            col += c_sec * 0.28;
-        }
-        // Crosshair axes
-        if ((abs(dx) < 0.7 || abs(dy) < 0.7) && dist <= r_outer) {
-            col += c_pri * 0.16;
-        }
-        // 32-sector polar azimuth plume & harmonic beat-pulse rings
-        let sec_f = fract((ang + 3.14159265) / TWO_PI) * 32.0;
-        let si0 = u32(floor(sec_f)) & 31u;
-        let si1 = (si0 + 1u) & 31u;
-        let st = fract(sec_f);
-        let pv0 = data_buf[32u + si0];
-        let pv1 = data_buf[32u + si1];
-        let az_r = mix(safe01(pv0.x), safe01(pv1.x), st) * r_outer * 0.90;
-        let hm_r = mix(safe01(pv0.y), safe01(pv1.y), st) * r_outer * 0.85;
-        let target_r = mix(az_r, hm_r, ring_focus);
-
-        if (dist <= target_r) {
-            let fade = pow(max(dist / max(target_r, 1.0), 0.0001), 0.75);
-            col += mix(c_sec, c_pri, fade) * (0.14 + 0.38 * fade) * oel_dot;
-        }
-        let d_ring = abs(dist - target_r);
-        if (d_ring < 3.4) {
-            col += mix(c_pri, vec3<f32>(1.0), 0.48) * exp(-d_ring * 0.95) * 1.45;
-        }
-        // Harmonic beat-pulse halo ring
-        let pulse_r = r_outer * (0.28 + 0.56 * beat_p);
-        let d_bp = abs(dist - pulse_r);
-        if (d_bp < 2.2) {
-            col += c_sec * exp(-d_bp * 1.1) * (0.35 + 0.85 * ring_focus);
-        }
-
-        // Opposing articulated L/R Wing Aperture telemetry arcs framing the orrery
-        let r_arc = r_outer + 18.0;
-        if (abs(dist - r_arc) < 4.5) {
-            // Left wing spans centered around angle PI (left)
-            let d_ang_l = abs(atan2(sin(ang - 3.14159265), cos(ang - 3.14159265)));
-            if (d_ang_l < 0.25 + wing_l * 0.95) {
-                col += c_pri * 1.25;
+        if (dist <= r_arc + 8.0) {
+            // Concentric calibration rings & crosshair axes (strictly gated by emit_gate).
+            if (abs(dist - r_outer * 0.36) < ring_w || abs(dist - r_outer * 0.68) < ring_w || abs(dist - r_outer) < ring_w * 1.3) {
+                em += c_sec * 0.28;
             }
-            // Right wing spans centered around angle 0 (right)
-            let d_ang_r = abs(ang);
-            if (d_ang_r < 0.25 + wing_r * 0.95) {
-                col += c_sec * 1.25;
+            if ((abs(dx) < ring_w * 0.85 || abs(dy) < ring_w * 0.85) && dist <= r_outer) {
+                em += c_pri * 0.16;
+            }
+
+            // 32-sector polar azimuth plume & harmonic ring contour.
+            let sec_f = fract((ang + PI) / TWO_PI) * 32.0;
+            let si0 = u32(floor(sec_f)) & 31u;
+            let si1 = (si0 + 1u) & 31u;
+            let st = fract(sec_f);
+            let pv0 = data_buf[32u + si0];
+            let pv1 = data_buf[32u + si1];
+            let az_r = mix(safe01(pv0.x), safe01(pv1.x), st) * r_outer * 0.92;
+            let hm_r = mix(safe01(pv0.y), safe01(pv1.y), st) * r_outer * 0.88;
+            let lobe_r = mix(az_r, hm_r, ring_focus);
+
+            if (lobe_r > 0.5 && dist <= lobe_r) {
+                let fade = pow(max(dist / max(lobe_r, 1.0), 0.0001), 0.78);
+                em += mix(c_sec, c_pri, fade) * (0.14 + 0.42 * fade) * oel_dot;
+            }
+            if (lobe_r > 0.5) {
+                let d_edge = abs(dist - lobe_r);
+                let edge_span = max(r_outer * 0.025, 2.2);
+                if (d_edge < edge_span) {
+                    em += mix(c_pri, vec3<f32>(1.0), 0.45) * exp(-d_edge / max(edge_span * 0.34, 0.7)) * 1.45;
+                }
+            }
+
+            // Beat-pulse halo ring (scaled strictly by beat_p + avg_e).
+            let halo_int = safe01(beat_p * 0.9 + avg_e * 0.45);
+            if (halo_int > 0.01) {
+                let pulse_r = r_outer * (0.20 + 0.62 * beat_p);
+                let d_bp = abs(dist - pulse_r);
+                let bp_span = max(r_outer * 0.016, 1.8);
+                if (d_bp < bp_span) {
+                    em += c_sec * exp(-d_bp / max(bp_span * 0.42, 0.6)) * (0.30 + 0.85 * ring_focus) * halo_int;
+                }
+            }
+
+            // Live opposing L/R wing-aperture telemetry arcs (0 radians when closed!).
+            let arc_half_t = max(r_outer * 0.024, 2.0);
+            if (abs(dist - r_arc) < arc_half_t) {
+                if (wing_l > 0.005) {
+                    let d_ang_l = abs(atan2(sin(ang - PI), cos(ang - PI)));
+                    let span_l = wing_l * 1.18;
+                    if (d_ang_l < span_l) {
+                        em += c_pri * 1.25;
+                    }
+                }
+                if (wing_r > 0.005) {
+                    let d_ang_r = abs(ang);
+                    let span_r = wing_r * 1.18;
+                    if (d_ang_r < span_r) {
+                        em += c_sec * 1.25;
+                    }
+                }
+            }
+
+            // Center mono correlation jewel dot (strictly gated by avg_e).
+            let dot_r = max(r_outer * 0.062, 3.0);
+            if (dist < dot_r && avg_e > 0.005) {
+                em += mix(c_sec, vec3<f32>(1.0), 0.5) * exp(-dist / max(dot_r * 0.42, 1.0)) * clamp(avg_e * 2.2, 0.0, 1.1);
             }
         }
-        // Center mono correlation readout dot
-        if (dist < 10.0) {
-            col += mix(c_sec, vec3<f32>(1.0), 0.5) * exp(-dist * 0.25);
-        }
 
-        // Orrery title inside top safe zone
-        let ot = draw_packed8(px, py, cx - 72.0, y0 + 7.0, 1.8, vec4<u32>(pack2(77u, 47u), pack2(83u, 32u), pack2(79u, 82u), pack2(82u, 32u)));
-        col = mix(col, c_pri * 0.96, ot * 0.92);
-
-        // Sub-120Hz mono correlation meter (-1 .. +1) below polar orrery
-        let cm_x0 = cx - 126.0;
-        let cm_x1 = cx + 126.0;
-        let cm_y0 = y1 - 36.0;
-        let cm_y1 = y1 - 24.0;
-        col = draw_frame_box(px, py, cm_x0, cm_y0, cm_x1, cm_y1, c_sec * 0.68, col);
-        let cm_mid = 0.5 * (cm_x0 + cm_x1);
-        let cm_pos = cm_mid + sub_corr * (cm_x1 - cm_x0 - 12.0) * 0.5;
-        if (py >= cm_y0 + 2.0 && py <= cm_y1 - 2.0 && abs(px - cm_pos) < 5.0) {
-            col += mix(c_sec, c_pri, 0.5 + 0.5 * sub_corr) * 1.45;
+        // Sub-120 Hz mono correlation bar (-1 .. +1).
+        let cb = u_rolly.corr_bar_rect;
+        if (px >= cb.x && px <= cb.x + cb.z && py >= cb.y && py <= cb.y + cb.w) {
+            in_corr_box = true;
+            let on_cb = abs(px - cb.x) < bw_px || abs(px - (cb.x + cb.z)) < bw_px || abs(py - cb.y) < bw_px || abs(py - (cb.y + cb.w)) < bw_px;
+            if (on_cb) {
+                em += c_sec * 0.65;
+            }
+            let cb_mid = cb.x + cb.z * 0.5;
+            if (abs(px - cb_mid) < bw_px * 0.8) {
+                em += c_pri * 0.25;
+            }
+            let cursor_hw = max(cb.z * 0.028, 2.5);
+            let cursor_x = cb_mid + sub_corr * (cb.z * 0.5 - cursor_hw - 2.0);
+            if (py >= cb.y + 2.0 && py <= cb.y + cb.w - 2.0 && abs(px - cursor_x) < cursor_hw) {
+                em += mix(c_sec, c_pri, 0.5 + 0.5 * sub_corr) * 1.45;
+            }
         }
-        let ct_m = draw_packed8(px, py, cm_x0 - 34.0, cm_y0 - 0.5, 1.75, vec4<u32>(pack2(45u, 49u), pack2(32u, 32u), pack2(32u, 32u), pack2(32u, 32u)));
-        let ct_p = draw_packed8(px, py, cm_x1 + 10.0, cm_y0 - 0.5, 1.75, vec4<u32>(pack2(43u, 49u), pack2(32u, 32u), pack2(32u, 32u), pack2(32u, 32u)));
-        col = mix(col, c_pri * 0.90, max(ct_m, ct_p) * 0.92);
     }
 
-    // Bottom mirrored Hz legends
-    let fy = y1 - 17.0;
-    var fl = 0.0;
-    fl = max(fl, draw_packed8(px, py, l_x0 + 4.0, fy, 1.75, vec4<u32>(pack2(76u, 32u), pack2(49u, 54u), pack2(107u, 32u), pack2(32u, 32u))));
-    fl = max(fl, draw_packed8(px, py, l_x0 + 236.0, fy, 1.75, vec4<u32>(pack2(49u, 107u), pack2(32u, 32u), pack2(32u, 32u), pack2(32u, 32u))));
-    fl = max(fl, draw_packed8(px, py, l_x1 - 62.0, fy, 1.75, vec4<u32>(pack2(51u, 50u), pack2(72u, 122u), pack2(32u, 32u), pack2(32u, 32u))));
-    fl = max(fl, draw_packed8(px, py, r_x0 + 4.0, fy, 1.75, vec4<u32>(pack2(51u, 50u), pack2(72u, 122u), pack2(32u, 32u), pack2(32u, 32u))));
-    fl = max(fl, draw_packed8(px, py, r_x0 + 236.0, fy, 1.75, vec4<u32>(pack2(49u, 107u), pack2(32u, 32u), pack2(32u, 32u), pack2(32u, 32u))));
-    fl = max(fl, draw_packed8(px, py, r_x1 - 74.0, fy, 1.75, vec4<u32>(pack2(82u, 32u), pack2(49u, 54u), pack2(107u, 32u), pack2(32u, 32u))));
-    col = mix(col, c_pri * 0.90, fl * 0.92);
+    // Crisp R8Unorm legends strictly outside plot interiors & badge/corr boxes.
+    if (!in_badge && !in_l && !in_r && !in_corr_box) {
+        em += c_pri * ink * 0.90;
+    }
 
-    let out_c = clamp(col, vec3<f32>(0.0), vec3<f32>(6.5));
+    let out_c = clamp(bg_hdr + em * emit_gate, vec3<f32>(0.0), vec3<f32>(6.0));
     textureStore(t_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(out_c, 1.0));
 }

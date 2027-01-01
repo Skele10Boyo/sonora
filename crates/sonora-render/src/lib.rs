@@ -61,6 +61,9 @@ pub use faceplates::{
     faceplate_technics_ge90::{
         TechnicsGe90Faceplate, TechnicsGe90Layout, TechnicsGe90State, TechnicsGe90Uniform,
     },
+    faceplate_sony_rolly::{
+        SonyRollyFaceplate, SonyRollyLayout, SonyRollyState, SonyRollyUniform,
+    },
     faceplate_up897::{
         SonyUp897Faceplate, SonyUp897Layout, SonyUp897State, SonyUp897Uniform,
     },
@@ -105,6 +108,8 @@ pub use displays::{
     KenwoodKdcVfdDisplay, LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform,
     LoudnessController, LoudnessPipelines, LoudnessProvider,
     OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform,
+    OelSonyRollyController, OelSonyRollyGeometry, OelSonyRollyProvider, OelSonyRollyUniform,
+    RollyAudioState, RollyWingServo,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopeController, ScopePipelines, ScopeProvider, ScopesWave13Provider,
     ScopesWave14Provider, NdspWave15Provider,

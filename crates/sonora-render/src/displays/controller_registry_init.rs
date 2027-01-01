@@ -48,7 +48,7 @@ impl DisplayControllerRegistry {
 }
 
 /// Builds the default `DisplayControllerRegistry` with every modular display/sculpture provider
-/// (including Wave H / Pass H1 `Up897ThermalProvider`).
+/// (including Wave H `Up897ThermalProvider` and `OelSonyRollyProvider`).
 pub(crate) fn build_default_controller_registry(
     device: &wgpu::Device,
     audio_group0: &AudioGroup0Resources,
@@ -56,13 +56,13 @@ pub(crate) fn build_default_controller_registry(
 ) -> DisplayControllerRegistry {
     use crate::displays::{
         BioliteAlpineCda9887Provider, GoniometerProvider, LedKlarkDn60Provider, LoudnessProvider,
-        NdspWave15Provider, OelPioneerP99RsProvider, RtaWave11Provider, RtaWave12Provider,
-        ScopeProvider, ScopesWave13Provider, ScopesWave14Provider, SpectrogramProvider,
-        Up897ThermalProvider, VfdKenwoodKdcProvider, VfdMhc99EsProvider, VfdSe9Provider,
-        VfdSeq333Provider, VfdSeq411Provider, VfdSeq711Provider, VfdSh8066Provider,
-        VfdSonyXrC900Provider, VfdStrAv850Provider, VfdStrD1011SProvider, VfdStrD2020Provider,
-        VfdTaE1000Provider, VfdTaE9000Provider, VfdTechnicsGe90Provider, VuTaN77EsProvider,
-        Wave16FlagshipProvider,
+        NdspWave15Provider, OelPioneerP99RsProvider, OelSonyRollyProvider, RtaWave11Provider,
+        RtaWave12Provider, ScopeProvider, ScopesWave13Provider, ScopesWave14Provider,
+        SpectrogramProvider, Up897ThermalProvider, VfdKenwoodKdcProvider, VfdMhc99EsProvider,
+        VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider, VfdSeq711Provider,
+        VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrAv850Provider, VfdStrD1011SProvider,
+        VfdStrD2020Provider, VfdTaE1000Provider, VfdTaE9000Provider, VfdTechnicsGe90Provider,
+        VuTaN77EsProvider, Wave16FlagshipProvider,
     };
     let mut reg = DisplayControllerRegistry::new();
     reg.register(RtaWave11Provider::new(device, audio_group0));
@@ -75,6 +75,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(crate::controllers::Wave21VoxelPcbProvider::new(device, audio_group0));
     reg.register(crate::controllers::Wave22CausticNatureProvider::new(device, audio_group0));
     reg.register(Up897ThermalProvider::new(device, audio_group0));
+    reg.register(OelSonyRollyProvider::new(device, audio_group0));
     reg.register(VuTaN77EsProvider::new(device, audio_group0, materials));
     reg.register(VfdMhc99EsProvider::new(device, audio_group0));
     reg.register(VfdStrAv850Provider::new(device, audio_group0));

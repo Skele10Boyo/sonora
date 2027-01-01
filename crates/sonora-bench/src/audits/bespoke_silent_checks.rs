@@ -13,6 +13,21 @@ pub(super) fn verify_silent_cutout_pixels(
 
     match spec.silent_check {
         SilentAuditCheck::SnapshotOnly => return Ok(0),
+        SilentAuditCheck::SonyRollyOel => {
+            let x0 = (vx0 + 3).min(ws);
+            let x1 = (vx0 + vw as usize).saturating_sub(3).min(ws);
+            let y0 = (vy0 + 3).min(h as usize);
+            let y1 = (vy0 + vh as usize).saturating_sub(3).min(h as usize);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let off = (y * ws + x) * 4;
+                    let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                    if r > 32 || g > 36 || b > 44 {
+                        bad += 1;
+                    }
+                }
+            }
+        }
         SilentAuditCheck::Up897Thermal => {
             let film_mode = spec
                 .audit_params

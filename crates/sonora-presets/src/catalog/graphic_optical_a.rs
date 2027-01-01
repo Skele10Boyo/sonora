@@ -107,12 +107,12 @@ pub(crate) const PRESET_KLARK_DN60_RT60: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_SONY_ROLLY_KINETIC: PresetMetadata = PresetMetadata {
         id: "sony-rolly-kinetic",
         title: "Sony Rolly SEP-10BT OEL",
-        subtitle: "Kinetic Pearl Ovoid · Opposing Servo Wings & 360° Polar Orrery",
+        subtitle: "2007 Kinetic Pearl Ovoid & Titanium Dock \u{00b7} Opposing Servo Wings, RGB Wheel Rings & 360\u{00b0} OEL Orrery",
         realm: VisualRealm::KineticPhysics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::SonyRollyKinetic,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "obsidian_titanium_pearl",
         tripod: TripodPose {
