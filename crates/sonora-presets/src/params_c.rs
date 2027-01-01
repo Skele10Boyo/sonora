@@ -69,3 +69,38 @@ pub(crate) const STR_D2020_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+
+pub(crate) const SEQ_411_PIP_OPTS: &[&str] =
+    &["Split RTA + Pips", "Pure Split RTA", "Dual L/R EQ Curve"];
+pub(crate) const SEQ_411_DIMMER_OPTS: &[&str] = &["100%", "70%"];
+
+pub(crate) const SEQ_411_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "seq411_phosphor_gain",
+        label: "FL Phosphor Gain",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.45,
+            max: 1.65,
+            default: 1.00,
+            step: 0.05,
+            unit: "x",
+        },
+    },
+    PresetParamDescriptor {
+        id: "seq411_fader_pips",
+        label: "Fader Pip Overlay",
+        kind: PresetParamKind::ChoiceEnum {
+            options: SEQ_411_PIP_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "seq411_dimmer",
+        label: "Dimmer",
+        kind: PresetParamKind::ChoiceEnum {
+            options: SEQ_411_DIMMER_OPTS,
+            default_index: 0,
+        },
+    },
+];
+

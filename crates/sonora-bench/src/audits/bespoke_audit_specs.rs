@@ -2,6 +2,7 @@
 pub enum SilentAuditCheck {
     SnapshotOnly,
     Seq333Vfd,
+    Seq411Vfd,
     Seq711Vfd,
     Sh8066Vfd,
     Se9Vfd,
@@ -123,6 +124,29 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
         mock_params: &[("VFD Phosphor Gain", "1.00", 0.46), ("EQ Curve Overlay", "RTA + L/R EQ", 0.0), ("Dimmer", "100%", 0.0)],
         silent_check: SilentAuditCheck::Seq333Vfd,
         rng_seed: 0x5E33_3E50,
+    },
+    BespokeAuditSpec {
+        preset_id: "hw-seq-411",
+        label: "Sony SEQ-411",
+        out_dir: "artifacts/seq_411_audit",
+        file_5k: "01_seq_411_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_seq_411_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_seq411_header_and_left_sliders.png",
+        file_crop_display: "04_crop_1to1_5k_seq411_center_fl_detail.png",
+        file_bare_5k: "05_seq_411_bare_5k_5120x1440.png",
+        file_silent_1080: "06_seq_411_silent_1080p.png",
+        audit_params: &[
+            ("eq_on", 1.0), ("lr_linked", 0.0),
+            ("l0", 8.0), ("l1", 4.5), ("l2", -3.0), ("l3", -5.5), ("l4", 2.0), ("l5", 6.5), ("l6", 8.5),
+            ("r0", 5.5), ("r1", -2.5), ("r2", -6.5), ("r3", 3.5), ("r4", 7.0), ("r5", 2.5), ("r6", -4.0),
+        ],
+        mock_params: &[
+            ("FL Phosphor Gain", "1.00", 0.46),
+            ("Fader Pip Overlay", "Split RTA + Pips", 0.0),
+            ("Dimmer", "100%", 0.0),
+        ],
+        silent_check: SilentAuditCheck::Seq411Vfd,
+        rng_seed: 0x5E00_0411,
     },
     BespokeAuditSpec {
         preset_id: "hw-seq-711",

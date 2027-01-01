@@ -102,6 +102,21 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel state sync for bespoke 14-fader split-stereo FL EQ (`hw-seq-411`).
+    #[allow(clippy::too_many_arguments)]
+    fn sync_seq_411_panel(
+        &mut self,
+        _eq_l_db: [f32; 7],
+        _eq_r_db: [f32; 7],
+        _eq_on: bool,
+        _tape_monitor: bool,
+        _lr_linked: bool,
+        _vfd_mode: u8,
+        _dimmer_gain: f32,
+        _phosphor_gain: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel channel/mode/memory/lock sync for bespoke `technics-sh8066-touch`.
     #[allow(clippy::too_many_arguments)]
     fn sync_sh_8066_panel(
@@ -542,7 +557,7 @@ impl DisplayControllerRegistry {
 }
 
 /// Builds the default `DisplayControllerRegistry` with every modular display/sculpture provider
-/// (including Wave F / Pass F2 `VfdSeq333Provider` and Pass F3 `VfdTaE1000Provider`).
+/// (including Wave F / Pass F2 `VfdSeq333Provider`, Pass F3 `VfdTaE1000Provider`, and Pass F5 `VfdSeq411Provider`).
 pub(crate) fn build_default_controller_registry(
     device: &wgpu::Device,
     audio_group0: &AudioGroup0Resources,
@@ -552,9 +567,9 @@ pub(crate) fn build_default_controller_registry(
         BioliteAlpineCda9887Provider, GoniometerProvider, LedKlarkDn60Provider, LoudnessProvider,
         NdspWave15Provider, OelPioneerP99RsProvider, RtaWave11Provider, RtaWave12Provider,
         ScopeProvider, ScopesWave13Provider, ScopesWave14Provider, SpectrogramProvider,
-        VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq333Provider, VfdSeq711Provider,
-        VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrD2020Provider, VfdTaE1000Provider,
-        VfdTaE9000Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
+        VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider,
+        VfdSeq711Provider, VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrD2020Provider,
+        VfdTaE1000Provider, VfdTaE9000Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
     };
     let mut reg = DisplayControllerRegistry::new();
     reg.register(RtaWave11Provider::new(device, audio_group0));
@@ -569,6 +584,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(VuTaN77EsProvider::new(device, audio_group0, materials));
     reg.register(VfdStrD2020Provider::new(device, audio_group0));
     reg.register(VfdSeq333Provider::new(device, audio_group0));
+    reg.register(VfdSeq411Provider::new(device, audio_group0));
     reg.register(VfdSeq711Provider::new(device, audio_group0));
     reg.register(VfdSh8066Provider::new(device, audio_group0));
     reg.register(VfdSe9Provider::new(device, audio_group0));

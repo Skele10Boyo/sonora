@@ -9,7 +9,7 @@ pub use audits::{
     render_kenwood_kdc_audit_pngs, render_klark_dn60_audit_pngs,
     render_loudness_5k_audit_pngs,
     render_phase1_audit_pngs, render_pioneer_p99rs_audit_pngs, render_scope_5k_audit_pngs,
-    render_se_9_audit_pngs, render_seq_333_audit_pngs,
+    render_se_9_audit_pngs, render_seq_333_audit_pngs, render_seq_411_audit_pngs,
     render_seq_711_audit_pngs, render_sh_8066_audit_pngs, render_sony_xrc900_audit_pngs,
     render_spectrogram_5k_audit_pngs, render_str_d2020_audit_pngs, render_ta_e1000_audit_pngs,
     render_ta_e2000_audit_pngs,

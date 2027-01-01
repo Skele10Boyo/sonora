@@ -111,7 +111,9 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
     } else if dk.is_wave02_vfd()
         || matches!(
             dk,
-            HardwareDisplayKind::VfdSeq333Es | HardwareDisplayKind::VfdSeq711
+            HardwareDisplayKind::VfdSeq333Es
+                | HardwareDisplayKind::VfdSeq711
+                | HardwareDisplayKind::VfdSeq411
         )
     {
         "W02"

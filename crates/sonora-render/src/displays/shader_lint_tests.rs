@@ -261,3 +261,14 @@ const PASS_F4_STR_D2020_SHADERS: [(&str, &str); 2] = [
 fn pass_f4_str_d2020_wgsl_has_zero_reserved_word_bindings() {
     assert_no_reserved_word_bindings(&PASS_F4_STR_D2020_SHADERS);
 }
+
+const PASS_F5_SEQ_411_SHADERS: [(&str, &str); 2] = [
+    ("vfd_seq_411.wgsl", include_str!("../shaders/vfd_seq_411.wgsl")),
+    ("faceplate_seq_411.wgsl", include_str!("../shaders/faceplate_seq_411.wgsl")),
+];
+
+#[test]
+fn pass_f5_seq_411_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_F5_SEQ_411_SHADERS);
+}
+

@@ -2,6 +2,7 @@ pub mod alpine_cda_9887;
 pub mod decal;
 pub mod faceplate_kenwood_kdc;
 pub mod faceplate_seq_333;
+pub mod faceplate_seq_411;
 pub mod faceplate_sony_xrc900;
 pub mod faceplate_str_d2020;
 pub mod faceplate_ta_e1000;
@@ -54,6 +55,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
             | "hw-ta-n77"
             | "hw-ta-e9000"
             | "hw-seq-333"
+            | "hw-seq-411"
             | "hw-seq-711"
             | "technics-sh8066-touch"
             | "sansui-se9-servo"
@@ -112,6 +114,12 @@ pub fn create_bespoke_faceplate(
             ),
         )),
         "hw-seq-333" => Some(Box::new(faceplate_seq_333::SonySeq333Faceplate::new_with_cache(
+            device,
+            queue,
+            decal_cache,
+            materials,
+        ))),
+        "hw-seq-411" => Some(Box::new(faceplate_seq_411::SonySeq411Faceplate::new_with_cache(
             device,
             queue,
             decal_cache,
@@ -472,7 +480,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_fourteen_bespoke_units() {
+    fn registry_covers_all_fifteen_bespoke_units() {
         for id in [
             "hw-str-d2020",
             "hw-ta-e1000",
@@ -480,6 +488,7 @@ mod tests {
             "hw-ta-n77",
             "hw-ta-e9000",
             "hw-seq-333",
+            "hw-seq-411",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",
@@ -492,6 +501,6 @@ mod tests {
             assert!(is_registered_bespoke_faceplate(id), "missing {id}");
             assert!(has_bespoke_faceplate_2d(id), "missing legacy alias {id}");
         }
-        assert!(!is_registered_bespoke_faceplate("hw-seq-411"));
+        assert!(!is_registered_bespoke_faceplate("hw-sony-mhc-99es"));
     }
 }

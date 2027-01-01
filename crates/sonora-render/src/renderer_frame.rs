@@ -329,8 +329,7 @@ impl SonoraRenderer {
                         );
                     }
                 }
-                HardwareDisplayKind::VfdSeq411
-                | HardwareDisplayKind::VfdMhc99Es
+                HardwareDisplayKind::VfdMhc99Es
                 | HardwareDisplayKind::VfdTechnicsGe90 => {
                     if let Some(ref mut wv2_rt) = self.wave02_vfd_rt {
                         self.wave02_vfd_pipes.update_and_dispatch(

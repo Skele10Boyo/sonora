@@ -229,12 +229,12 @@ pub(crate) const PRESET_HW_SEQ_711: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_HW_SEQ_411: PresetMetadata = PresetMetadata {
         id: "hw-seq-411",
         title: "Sony SEQ-411 14-Fader EQ",
-        subtitle: "14 Mechanical Red-LED 3D Sliders · Central 7-Band Split RTA VFD",
+        subtitle: "1991 Charcoal Aluminum \u{00b7} 14 Red-LED Mechanical Sliders (\u{00b1}10 dB) \u{00b7} Center 7\u{00d7}2 Split FL RTA",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdSeq411,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -247,7 +247,7 @@ pub(crate) const PRESET_HW_SEQ_411: PresetMetadata = PresetMetadata {
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: SEQ_411_PARAMS,
     };
 
 pub(crate) const PRESET_HW_SONY_MHC_99ES: PresetMetadata = PresetMetadata {

@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
     fin0, AudioFrameSnapshot, BiquadFilterType, DspChainState, HardwareDisplayKind,
-    PresetParamValue, SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ, SEQ_7_BANDS_HZ,
+    PresetParamValue, SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
@@ -213,7 +213,6 @@ fn sample_band_energy(
 /// Shared Wave 02 multi-band VFD compute pipelines compiled once globally.
 pub struct SonyVfdWave02Pipelines {
     bgl: wgpu::BindGroupLayout,
-    pipe_seq411: wgpu::ComputePipeline,
     pipe_mhc99es: wgpu::ComputePipeline,
     pipe_ge90: wgpu::ComputePipeline,
 }
@@ -264,7 +263,6 @@ impl SonyVfdWave02Pipelines {
 
         Self {
             bgl,
-            pipe_seq411: make("vfd_seq_411", include_str!("../shaders/vfd_seq_411.wgsl")),
             pipe_mhc99es: make("vfd_mhc_99es", include_str!("../shaders/vfd_mhc_99es.wgsl")),
             pipe_ge90: make(
                 "vfd_technics_ge90",
@@ -279,7 +277,6 @@ impl SonyVfdWave02Pipelines {
         kind: HardwareDisplayKind,
     ) -> SonyVfdWave02Runtime {
         let (width, height, label) = match kind {
-            HardwareDisplayKind::VfdSeq411 => (WAVE02_W_STD, WAVE02_H_STD, "sonora_vfd_seq_411"),
             HardwareDisplayKind::VfdMhc99Es => (WAVE02_W_STD, WAVE02_H_MHC, "sonora_vfd_mhc_99es"),
             _ => (WAVE02_W_WIDE, WAVE02_H_STD, "sonora_vfd_technics_ge90"),
         };
@@ -402,7 +399,6 @@ impl SonyVfdWave02Pipelines {
     ) {
         rt.update_uniform(queue, snap, dt_sec);
         let pipe = match rt.kind {
-            HardwareDisplayKind::VfdSeq411 => &self.pipe_seq411,
             HardwareDisplayKind::VfdMhc99Es => &self.pipe_mhc99es,
             _ => &self.pipe_ge90,
         };
@@ -513,15 +509,6 @@ impl SonyVfdWave02Runtime {
 
         self.eq_markers = [0.0; 24];
         match self.kind {
-            HardwareDisplayKind::VfdSeq411 => {
-                for (i, &hz) in SEQ_7_BANDS_HZ.iter().enumerate() {
-                    let l_db = eval_channel_eq_db(state, hz, false);
-                    let r_db = eval_channel_eq_db(state, hz, true);
-                    self.eq_markers[i] = (0.5 * (l_db + r_db) / 12.0).clamp(-1.0, 1.0);
-                    self.eq_markers[10 + i] = (l_db / 12.0).clamp(-1.0, 1.0);
-                    self.eq_markers[17 + i] = (r_db / 12.0).clamp(-1.0, 1.0);
-                }
-            }
             HardwareDisplayKind::VfdMhc99Es => {
                 for (i, &hz) in BANDS_15_MHC_HZ.iter().enumerate() {
                     self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
@@ -566,27 +553,6 @@ impl SonyVfdWave02Runtime {
         };
 
         match self.kind {
-            HardwareDisplayKind::VfdSeq411 => {
-                for (i, &fc) in SEQ_7_BANDS_HZ.iter().enumerate() {
-                    let lv_m = sample_band_energy(
-                        &snap.bands_512_mid,
-                        Some(&snap.cqt_84),
-                        fc,
-                        i,
-                        7,
-                        tr,
-                        0.68,
-                        1.45,
-                    );
-                    let lv_l =
-                        sample_band_energy(&snap.bands_512_l, None, fc, i, 7, tr, 0.68, 1.45);
-                    let lv_r =
-                        sample_band_energy(&snap.bands_512_r, None, fc, i, 7, tr, 0.68, 1.45);
-                    self.step_ballistic(i, lv_m, dt);
-                    self.step_ballistic(10 + i, lv_l, dt);
-                    self.step_ballistic(17 + i, lv_r, dt);
-                }
-            }
             HardwareDisplayKind::VfdMhc99Es => {
                 for (i, &fc) in BANDS_15_MHC_HZ.iter().enumerate() {
                     let lv = sample_band_energy(
@@ -626,7 +592,6 @@ impl SonyVfdWave02Runtime {
             }
         }
         let n_active = match self.kind {
-            HardwareDisplayKind::VfdSeq411 => 21.0,
             HardwareDisplayKind::VfdMhc99Es => 15.0,
             _ => 24.0,
         };

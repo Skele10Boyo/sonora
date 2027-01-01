@@ -40,6 +40,9 @@ pub use faceplates::{
     faceplate_kenwood_kdc::{
         KenwoodKdcFaceplate, KenwoodKdcLayout, KenwoodKdcState, KenwoodKdcUniform,
     },
+    faceplate_seq_411::{
+        SonySeq411Faceplate, SonySeq411Layout, SonySeq411State, SonySeq411Uniform,
+    },
     faceplate_sony_xrc900::{
         SonyXrC900Faceplate, SonyXrC900Layout, SonyXrC900State, SonyXrC900Uniform,
     },
@@ -93,6 +96,7 @@ pub use displays::{
     TaE9000VfdDisplay,
     VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider, VfdKenwoodKdcUniform,
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,
+    VfdSeq411Controller, VfdSeq411Geometry, VfdSeq411Provider, VfdSeq411Uniform,
     VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform,
     VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform,
     VfdSonyXrC900Controller, VfdSonyXrC900Geometry, VfdSonyXrC900Provider, VfdSonyXrC900Uniform,

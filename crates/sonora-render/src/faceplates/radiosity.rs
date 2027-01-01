@@ -128,6 +128,7 @@ pub fn compute_cavity_radiance_4zone(
             }
             "hw-ta-n77" => mix3([1.00, 0.48, 0.11], [1.00, 0.14, 0.05], crest * 0.85),
             "hw-seq-333" => mix3([0.306, 0.949, 0.894], [1.000, 0.392, 0.220], 0.25 + 0.50 * crest),
+            "hw-seq-411" => mix3([0.239, 0.961, 0.808], [1.000, 0.282, 0.180], 0.20 + 0.54 * crest),
             "hw-seq-711" => {
                 if z == 0 || z == 3 {
                     mix3([0.16, 0.90, 0.98], [1.00, 0.34, 0.16], crest * 0.35)
@@ -192,6 +193,7 @@ mod tests {
             "hw-ta-n77",
             "hw-ta-e9000",
             "hw-seq-333",
+            "hw-seq-411",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",
@@ -226,6 +228,7 @@ mod tests {
             "hw-ta-e2000",
             "hw-ta-e9000",
             "hw-seq-333",
+            "hw-seq-411",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",

@@ -180,6 +180,29 @@ fn verify_silent_cutout_pixels(
                 }
             }
         }
+        SilentAuditCheck::Seq411Vfd => {
+            let gv = sonora_render::displays::vfd_seq_411::VfdSeq411Geometry::compute(vw, vh, false);
+            let (gy0, gy1) = (
+                (vy0 + gv.grid_y0 as usize + 1).min(h as usize),
+                (vy0 + gv.grid_y0 as usize + gv.grid_h as usize).saturating_sub(1).min(h as usize),
+            );
+            let (gx0, gx1) = (
+                (vx0 + gv.grid_x0 as usize + 1).min(ws),
+                (vx0 + gv.grid_x0 as usize + gv.grid_w as usize).saturating_sub(1).min(ws),
+            );
+            for y in gy0..gy1 {
+                for x in gx0..gx1 {
+                    let off = (y * ws + x) * 4;
+                    let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                    if (g > 145 && b > 125 && g > r.saturating_add(32))
+                        || (r > 135 && r > g.saturating_add(32) && r > b.saturating_add(40))
+                        || (r > 205 && g > 215 && b > 215)
+                    {
+                        bad += 1;
+                    }
+                }
+            }
+        }
         SilentAuditCheck::Seq711Vfd => {
             let gv = sonora_render::displays::vfd_seq_711::VfdSeq711Geometry::compute(vw, vh, false);
             let (gy0, gy1) = (vy0 + gv.grid_y0 as usize, (vy0 + gv.grid_y0 as usize + gv.grid_h as usize).min(h as usize));
