@@ -328,6 +328,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "sony-up897-thermal" => "klark-dn60-rt60",
         "sony-rolly-kinetic" => "hw-sony-mhc-99es",
         "pcb-enig-bus-rta" => "sony-up897-thermal",
+        "pcb-kapton-flex-asic" => "pcb-enig-bus-rta",
         "klark-dn60-rt60" => {
             if find_preset_by_id("vectorscope").is_some() {
                 "vectorscope"

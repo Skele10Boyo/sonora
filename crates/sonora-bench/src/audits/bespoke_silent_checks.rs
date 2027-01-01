@@ -13,6 +13,30 @@ pub(super) fn verify_silent_cutout_pixels(
 
     match spec.silent_check {
         SilentAuditCheck::SnapshotOnly => return Ok(0),
+        SilentAuditCheck::PcbKaptonFlex => {
+            let gk = sonora_render::displays::pcb_kapton_flex::PcbKaptonFlexGeometry::compute(
+                vw, vh, false,
+            );
+            let x0 = (vx0 + gk.matrix_rect[0].round() as usize + 1).min(ws);
+            let x1 = (vx0 + (gk.matrix_rect[0] + gk.matrix_rect[2]).round() as usize)
+                .saturating_sub(1)
+                .min(ws);
+            let y0 = (vy0 + gk.matrix_rect[1].round() as usize + 1).min(h as usize);
+            let y1 = (vy0 + (gk.matrix_rect[1] + gk.matrix_rect[3]).round() as usize)
+                .saturating_sub(1)
+                .min(h as usize);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let off = (y * ws + x) * 4;
+                    let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                    let lit_ice_cyan = b > 125 && b > r.saturating_add(35);
+                    let lit_incandescent = r > 205 && g > 175 && b > 115;
+                    if lit_ice_cyan || lit_incandescent {
+                        bad += 1;
+                    }
+                }
+            }
+        }
         SilentAuditCheck::PcbEnigBus => {
             let gp = sonora_render::displays::pcb_enig_bus::PcbEnigBusGeometry::compute(
                 vw, vh, false,

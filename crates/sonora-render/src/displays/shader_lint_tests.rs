@@ -419,3 +419,26 @@ fn pass_h3_pcb_enig_wgsl_has_zero_reserved_word_bindings() {
         }
     }
 }
+
+const PASS_H4_PCB_KAPTON_SHADERS: [(&str, &str); 2] = [
+    ("pcb_kapton_flex_asic.wgsl", include_str!("../shaders/pcb_kapton_flex_asic.wgsl")),
+    ("faceplate_pcb_kapton.wgsl", include_str!("../shaders/faceplate_pcb_kapton.wgsl")),
+];
+
+#[test]
+fn pass_h4_pcb_kapton_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_H4_PCB_KAPTON_SHADERS);
+    const EXTRA_RESERVED: &[&str] = &["active", "meta", "target", "filter", "mod"];
+    for &(name, src) in &PASS_H4_PCB_KAPTON_SHADERS {
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !EXTRA_RESERVED.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}

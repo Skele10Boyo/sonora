@@ -210,6 +210,14 @@ pub fn compute_cavity_radiance_4zone(
                 let base = accent_override.unwrap_or([0.14, 0.94, 0.48]);
                 mix3(base, [1.00, 0.68, 0.18], 0.16 + 0.62 * crest)
             }
+            "pcb-kapton-flex-asic" => {
+                let base = accent_override.unwrap_or([0.96, 0.60, 0.18]);
+                if z < 2 {
+                    mix3(base, [0.16, 0.86, 1.00], 0.20 + 0.42 * crest)
+                } else {
+                    mix3(base, [1.00, 0.72, 0.18], 0.24 + 0.56 * crest)
+                }
+            }
             _ => [0.22, 0.88, 0.84],
         };
         out[z] = [rgb[0], rgb[1], rgb[2], intensity];
@@ -228,6 +236,7 @@ mod tests {
             "sony-up897-thermal",
             "sony-rolly-kinetic",
             "pcb-enig-bus-rta",
+            "pcb-kapton-flex-asic",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",
@@ -271,6 +280,7 @@ mod tests {
             "sony-up897-thermal",
             "sony-rolly-kinetic",
             "pcb-enig-bus-rta",
+            "pcb-kapton-flex-asic",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",

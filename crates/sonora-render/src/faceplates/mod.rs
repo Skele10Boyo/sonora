@@ -3,6 +3,7 @@ pub mod decal;
 pub mod faceplate_kenwood_kdc;
 pub mod faceplate_mhc_99es;
 pub mod faceplate_pcb_enig;
+pub mod faceplate_pcb_kapton;
 pub mod faceplate_seq_333;
 pub mod faceplate_seq_411;
 pub mod faceplate_sony_rolly;
@@ -59,6 +60,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
         "sony-up897-thermal"
             | "sony-rolly-kinetic"
             | "pcb-enig-bus-rta"
+            | "pcb-kapton-flex-asic"
             | "hw-sony-str-d1011s"
             | "hw-sony-mhc-99es"
             | "hw-str-av850"
@@ -91,6 +93,14 @@ pub fn create_bespoke_faceplate(
     materials: &Arc<OpticalMaterialPack>,
 ) -> Option<Box<dyn BespokeFaceplate>> {
     match preset_id {
+        "pcb-kapton-flex-asic" => Some(Box::new(
+            faceplate_pcb_kapton::PcbKaptonFaceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "pcb-enig-bus-rta" => Some(Box::new(
             faceplate_pcb_enig::PcbEnigFaceplate::new_with_cache(
                 device,
@@ -551,11 +561,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_twenty_two_bespoke_units() {
+    fn registry_covers_all_twenty_three_bespoke_units() {
         for id in [
             "sony-up897-thermal",
             "sony-rolly-kinetic",
             "pcb-enig-bus-rta",
+            "pcb-kapton-flex-asic",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",

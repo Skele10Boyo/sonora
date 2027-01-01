@@ -117,14 +117,13 @@ fn compute_ghost_target_height(
     ref_lin.clamp(0.0, 0.98)
 }
 
-/// Modular `DisplayProvider` hosting the 6 Wave 21 Volumetric Voxel-Light & PCB/Flex-Circuit consoles.
+/// Modular `DisplayProvider` hosting the 4 Wave 21 Volumetric Voxel-Light pure-spectrum consoles.
 pub struct Wave21VoxelPcbProvider {
     bgl: wgpu::BindGroupLayout,
     pipe_void: wgpu::ComputePipeline,
     pipe_shadowbox: wgpu::ComputePipeline,
     pipe_horizon: wgpu::ComputePipeline,
     pipe_crystal: wgpu::ComputePipeline,
-    pipe_kapton: wgpu::ComputePipeline,
 }
 
 impl Wave21VoxelPcbProvider {
@@ -193,13 +192,6 @@ impl Wave21VoxelPcbProvider {
             "voxel_crystal_strata",
             include_str!("../shaders/voxel_crystal_strata.wgsl"),
         );
-        let pipe_kapton = make_compute_pipe(
-            device,
-            audio_group0,
-            &bgl,
-            "pcb_kapton_flex_asic",
-            include_str!("../shaders/pcb_kapton_flex_asic.wgsl"),
-        );
 
         Self {
             bgl,
@@ -207,14 +199,15 @@ impl Wave21VoxelPcbProvider {
             pipe_shadowbox,
             pipe_horizon,
             pipe_crystal,
-            pipe_kapton,
         }
     }
 }
 
 impl DisplayProvider for Wave21VoxelPcbProvider {
     fn supports(&self, kind: HardwareDisplayKind) -> bool {
-        kind.is_wave21_voxel_pcb() && kind != HardwareDisplayKind::PcbEnigBusRta
+        kind.is_wave21_voxel_pcb()
+            && kind != HardwareDisplayKind::PcbEnigBusRta
+            && kind != HardwareDisplayKind::PcbKaptonFlexAsic
     }
 
     fn create_controller(
@@ -229,7 +222,6 @@ impl DisplayProvider for Wave21VoxelPcbProvider {
             HardwareDisplayKind::VoxelNoirShadowbox => self.pipe_shadowbox.clone(),
             HardwareDisplayKind::VoxelHorizonMirror => self.pipe_horizon.clone(),
             HardwareDisplayKind::VoxelCrystalStrata => self.pipe_crystal.clone(),
-            HardwareDisplayKind::PcbKaptonFlexAsic => self.pipe_kapton.clone(),
             _ => self.pipe_void.clone(),
         };
         Box::new(Wave21VoxelPcbController::new(
@@ -275,7 +267,6 @@ impl Wave21VoxelPcbController {
             HardwareDisplayKind::VoxelNoirShadowbox => [1.00, 1.00, 0.50],
             HardwareDisplayKind::VoxelHorizonMirror => [1.10, 0.95, 1.00],
             HardwareDisplayKind::VoxelCrystalStrata => [1.00, 1.05, 0.80],
-            HardwareDisplayKind::PcbKaptonFlexAsic => [1.05, 1.05, 0.62],
             _ => [1.0, 1.0, 0.8],
         }
     }
@@ -286,7 +277,6 @@ impl Wave21VoxelPcbController {
             HardwareDisplayKind::VoxelNoirShadowbox => 16,
             HardwareDisplayKind::VoxelHorizonMirror => 20,
             HardwareDisplayKind::VoxelCrystalStrata => 24,
-            HardwareDisplayKind::PcbKaptonFlexAsic => 24,
             _ => 24,
         }
     }
@@ -342,36 +332,13 @@ impl Wave21VoxelPcbController {
         let _ = BEZEL_SAFE_INSET_PX;
 
         Self {
-            width: W21_DISP_W,
-            height: W21_DISP_H,
-            bgl: bgl.clone(),
-            kind,
-            pipeline,
-            _tex: tex,
-            view,
-            uniform_buf,
-            state_buf,
-            bg,
-            vram_bytes,
-            params: Self::default_params(kind),
-            live_level: [0.0; 32],
-            peak_level: [0.0; 32],
-            velocity: [0.0; 32],
-            hold_timers: [0.0; 32],
-            strata_hist: [[0.0; 4]; 32],
-            pulse_phase: [0.0; 32],
-            transient_burst: [0.0; 32],
-            ghost_ref: GhostTonalComparison {
-                mode: GhostReferenceMode::Off,
-                ..GhostTonalComparison::default()
-            },
-            last_frame_seq: None,
-            time_sec: 0.0,
-            silence_sec: 0.0,
-            mean_energy: 0.0,
-            master_volume_norm: 0.72,
-            dsp_bypass: true,
-            cpu_state_staging: vec![[0.0; 4]; MAX_STATE_VEC4],
+            width: W21_DISP_W, height: W21_DISP_H, bgl: bgl.clone(), kind, pipeline, _tex: tex, view,
+            uniform_buf, state_buf, bg, vram_bytes, params: Self::default_params(kind),
+            live_level: [0.0; 32], peak_level: [0.0; 32], velocity: [0.0; 32], hold_timers: [0.0; 32],
+            strata_hist: [[0.0; 4]; 32], pulse_phase: [0.0; 32], transient_burst: [0.0; 32],
+            ghost_ref: GhostTonalComparison { mode: GhostReferenceMode::Off, ..GhostTonalComparison::default() },
+            last_frame_seq: None, time_sec: 0.0, silence_sec: 0.0, mean_energy: 0.0,
+            master_volume_norm: 0.72, dsp_bypass: true, cpu_state_staging: vec![[0.0; 4]; MAX_STATE_VEC4],
         }
     }
 }
@@ -625,15 +592,6 @@ impl DisplayController for Wave21VoxelPcbController {
                     (HardwareDisplayKind::VoxelCrystalStrata, "crystal_bevel_tir") => {
                         self.params[2] = fv.clamp(0.0, 1.50);
                     }
-                    (HardwareDisplayKind::PcbKaptonFlexAsic, "kapton_scatter") => {
-                        self.params[0] = fv.clamp(0.25, 1.85);
-                    }
-                    (HardwareDisplayKind::PcbKaptonFlexAsic, "copper_contrast") => {
-                        self.params[1] = fv.clamp(0.25, 1.85);
-                    }
-                    (HardwareDisplayKind::PcbKaptonFlexAsic, "ice_gold_split") => {
-                        self.params[2] = fv.clamp(0.25, 0.90);
-                    }
                     _ => {}
                 }
             }
@@ -671,10 +629,6 @@ impl DisplayController for Wave21VoxelPcbController {
                 pos_radius: [0.0, 0.02, 0.14, 0.60],
                 color_power: [1.00, 0.48, 0.22, 0.08 + 0.68 * e],
             },
-            HardwareDisplayKind::PcbKaptonFlexAsic => DiegeticBounceLight {
-                pos_radius: [-0.03, 0.02, 0.14, 0.58],
-                color_power: [0.98, 0.62, 0.22, 0.08 + 0.68 * e],
-            },
             _ => DiegeticBounceLight::default(),
         }
     }
@@ -704,12 +658,6 @@ impl DisplayController for Wave21VoxelPcbController {
                 ("strata_cascade".into(), self.params[0]),
                 ("threshold_frame".into(), self.params[1]),
                 ("crystal_bevel_tir".into(), self.params[2]),
-                ("ghost_active".into(), g),
-            ],
-            HardwareDisplayKind::PcbKaptonFlexAsic => vec![
-                ("kapton_scatter".into(), self.params[0]),
-                ("copper_contrast".into(), self.params[1]),
-                ("ice_gold_split".into(), self.params[2]),
                 ("ghost_active".into(), g),
             ],
             _ => Vec::new(),

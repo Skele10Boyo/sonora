@@ -107,12 +107,12 @@ pub(crate) const PRESET_PCB_ENIG_BUS_RTA: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_PCB_KAPTON_FLEX_ASIC: PresetMetadata = PresetMetadata {
         id: "pcb-kapton-flex-asic",
         title: "Kapton HN Flex & Ceramic ASIC",
-        subtitle: "Translucent Amber Polyimide · Rolled Copper Bus & Open-Cavity Gold Die",
+        subtitle: "Gunmetal Probe Carrier & Translucent Kapton-HN \u{00b7} Rolled Copper Bus, 24\u{00d7}18 COF Dies & Open-Cavity Kyocera ASIC",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::PcbKaptonFlexAsic,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "gunmetal_kapton_alumina",
         tripod: TripodPose {

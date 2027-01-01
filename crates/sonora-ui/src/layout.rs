@@ -225,6 +225,7 @@ mod tests {
                 "klark-dn60-rt60",
                 "sony-rolly-kinetic",
                 "pcb-enig-bus-rta",
+                "pcb-kapton-flex-asic",
                 "hw-ta-n77",
                 "hw-ta-e9000",
             ]

@@ -24,6 +24,7 @@ pub mod ndsp_wave15;
 pub mod oel_pioneer_p99rs;
 pub mod oel_sony_rolly;
 pub mod pcb_enig_bus;
+pub mod pcb_kapton_flex;
 pub mod physical_optics_wave20;
 pub mod rta_wave11;
 pub mod rta_wave12;
@@ -76,6 +77,10 @@ pub use oel_sony_rolly::{
 pub use pcb_enig_bus::{
     PcbEnigAudioState, PcbEnigBusController, PcbEnigBusGeometry, PcbEnigBusProvider,
     PcbEnigBusUniform, ENIG_COLS, ENIG_DATA_VEC4, ENIG_ROWS,
+};
+pub use pcb_kapton_flex::{
+    PcbKaptonAudioState, PcbKaptonFlexController, PcbKaptonFlexGeometry, PcbKaptonFlexProvider,
+    PcbKaptonFlexUniform, KAPTON_COLS, KAPTON_DATA_VEC4, KAPTON_ROWS,
 };
 pub use up897_thermal::{
     Up897AudioState, Up897ThermalController, Up897ThermalGeometry, Up897ThermalProvider,

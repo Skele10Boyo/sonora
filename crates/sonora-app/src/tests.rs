@@ -236,6 +236,7 @@ use super::*;
                     | "klark-dn60-rt60"
                     | "sony-rolly-kinetic"
                     | "pcb-enig-bus-rta"
+                    | "pcb-kapton-flex-asic"
                     | "hw-ta-n77"
                     | "hw-ta-e9000"
             ) {
@@ -264,8 +265,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 22);
-        assert_eq!(false_count, 70);
+        assert_eq!(true_count, 23);
+        assert_eq!(false_count, 69);
     }
 
     #[test]

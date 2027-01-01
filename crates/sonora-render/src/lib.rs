@@ -64,6 +64,9 @@ pub use faceplates::{
     faceplate_pcb_enig::{
         PcbEnigFaceplate, PcbEnigLayout, PcbEnigState, PcbEnigUniform,
     },
+    faceplate_pcb_kapton::{
+        PcbKaptonFaceplate, PcbKaptonLayout, PcbKaptonState, PcbKaptonUniform,
+    },
     faceplate_sony_rolly::{
         SonyRollyFaceplate, SonyRollyLayout, SonyRollyState, SonyRollyUniform,
     },
@@ -114,6 +117,8 @@ pub use displays::{
     OelSonyRollyController, OelSonyRollyGeometry, OelSonyRollyProvider, OelSonyRollyUniform,
     PcbEnigAudioState, PcbEnigBusController, PcbEnigBusGeometry, PcbEnigBusProvider,
     PcbEnigBusUniform,
+    PcbKaptonAudioState, PcbKaptonFlexController, PcbKaptonFlexGeometry, PcbKaptonFlexProvider,
+    PcbKaptonFlexUniform,
     RollyAudioState, RollyWingServo,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopeController, ScopePipelines, ScopeProvider, ScopesWave13Provider,

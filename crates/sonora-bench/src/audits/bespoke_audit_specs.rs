@@ -22,6 +22,7 @@ pub enum SilentAuditCheck {
     Up897Thermal,
     SonyRollyOel,
     PcbEnigBus,
+    PcbKaptonFlex,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +43,34 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "pcb-kapton-flex-asic",
+        label: "DuPont Kapton-HN Flex & ASIC",
+        out_dir: "artifacts/pcb_kapton_audit",
+        file_5k: "01_pcb_kapton_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_pcb_kapton_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_pcb_kapton_header_and_zif.png",
+        file_crop_display: "04_crop_1to1_5k_pcb_kapton_cof_matrix.png",
+        file_bare_5k: "05_pcb_kapton_bare_5k_5120x1440.png",
+        file_silent_1080: "06_pcb_kapton_silent_1080p.png",
+        audit_params: &[
+            ("zif_bias_on", 1.0),
+            ("sss_backlight_on", 1.0),
+            ("peak_hold_on", 1.0),
+            ("ghost_ref_on", 0.0),
+            ("bypass_on", 0.0),
+            ("kapton_scatter", 1.05),
+            ("copper_contrast", 1.05),
+            ("ice_gold_split", 0.62),
+        ],
+        mock_params: &[
+            ("Kapton Scatter", "1.05 x", 0.50),
+            ("Copper Contrast", "1.05 x", 0.50),
+            ("Ice / Gold Split", "0.62", 0.57),
+        ],
+        silent_check: SilentAuditCheck::PcbKaptonFlex,
+        rng_seed: 0xCA97_0024,
+    },
     BespokeAuditSpec {
         preset_id: "pcb-enig-bus-rta",
         label: "Sonora Labs ENIG-32 PCB RTA",

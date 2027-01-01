@@ -265,7 +265,7 @@ fn preset_catalog_preserves_exact_92_index_order() {
     let actual: Vec<&str> = PRESET_CATALOG.iter().map(|p| p.id).collect();
     assert_eq!(actual.as_slice(), &expected);
     assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count(), 40);
-    assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 22);
+    assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 23);
 }
 
 #[test]
@@ -287,6 +287,7 @@ fn default_companion_preset_pairs_matched_units_cleanly() {
     assert_eq!(default_companion_preset_id("sony-up897-thermal"), "klark-dn60-rt60");
     assert_eq!(default_companion_preset_id("sony-rolly-kinetic"), "hw-sony-mhc-99es");
     assert_eq!(default_companion_preset_id("pcb-enig-bus-rta"), "sony-up897-thermal");
+    assert_eq!(default_companion_preset_id("pcb-kapton-flex-asic"), "pcb-enig-bus-rta");
     assert_eq!(default_companion_preset_id("klark-dn60-rt60"), "vectorscope");
     assert_eq!(default_companion_preset_id("car-pioneer-p99rs"), "car-alpine-cda9887");
     assert_eq!(default_companion_preset_id("car-sony-xr-c900"), "car-pioneer-p99rs");
