@@ -268,6 +268,24 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel 15-band theater / SFC / auto-EQ / MDLP sync for bespoke `car-pioneer-carrozzeria`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_pioneer_carrozzeria_panel(
+        &mut self,
+        _theater_mode: u8,
+        _sfc_mode: u8,
+        _oel_dimmer: f32,
+        _auto_eq_on: bool,
+        _eq_enabled: bool,
+        _mdlp_rec: bool,
+        _preset_idx: u8,
+        _user_eq_offset_db: [f32; 15],
+        _att_on: bool,
+        _pwr_off: bool,
+        _volume_norm: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel FL/illum/DSP/att/dimmer/volume sync for bespoke `car-kenwood-kdc`.
     #[allow(clippy::too_many_arguments)]
     fn sync_kenwood_kdc_panel(

@@ -512,4 +512,27 @@ fn pass_i3_alpine_3331_wgsl_has_zero_reserved_word_bindings() {
     }
 }
 
+const PASS_I4_CARROZZERIA_FHP999_SHADERS: [(&str, &str); 2] = [
+    ("vfd_car_pioneer_carrozzeria.wgsl", include_str!("../shaders/vfd_car_pioneer_carrozzeria.wgsl")),
+    ("faceplate_pioneer_carrozzeria.wgsl", include_str!("../shaders/faceplate_pioneer_carrozzeria.wgsl")),
+];
+
+#[test]
+fn pass_i4_carrozzeria_fhp999_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_I4_CARROZZERIA_FHP999_SHADERS);
+    const EXTRA_RESERVED: &[&str] = &["active", "meta", "target", "filter", "mod"];
+    for &(name, src) in &PASS_I4_CARROZZERIA_FHP999_SHADERS {
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !EXTRA_RESERVED.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}
+
 

@@ -85,12 +85,12 @@ pub(crate) const PRESET_CAR_ALPINE_3331: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_CAR_PIONEER_CARROZZERIA: PresetMetadata = PresetMetadata {
         id: "car-pioneer-carrozzeria",
         title: "Carrozzeria FH-P999MDR",
-        subtitle: "2-DIN Champagne-Silver JDM · Curved Smoked Glass · 15-Band VFD",
+        subtitle: "2001 2-DIN Champagne-Silver JDM \u{00b7} MDLP/CD/DSP \u{00b7} 15-Band 3D Stage VFD",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarPioneerCarrozzeria,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "champagne_es_aluminum",
         tripod: TripodPose {
@@ -103,7 +103,7 @@ pub(crate) const PRESET_CAR_PIONEER_CARROZZERIA: PresetMetadata = PresetMetadata
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: CARROZZERIA_FHP999_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_PIONEER_OEL: PresetMetadata = PresetMetadata {

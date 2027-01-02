@@ -73,6 +73,10 @@ pub use faceplates::{
     faceplate_alpine_3331::{
         Alpine3331Faceplate, Alpine3331Layout, Alpine3331State, Alpine3331Uniform,
     },
+    faceplate_pioneer_carrozzeria::{
+        CarrozzeriaFhp999Faceplate, CarrozzeriaFhp999Layout, CarrozzeriaFhp999State,
+        CarrozzeriaFhp999Uniform,
+    },
     faceplate_sony_xe744::{
         SonyXe744Faceplate, SonyXe744Layout, SonyXe744State, SonyXe744Uniform,
     },
@@ -137,6 +141,9 @@ pub use displays::{
     Up897ThermalUniform,
     Alpine3331AudioState, VfdCarAlpine3331Controller, VfdCarAlpine3331Geometry,
     VfdCarAlpine3331Provider, VfdCarAlpine3331Uniform,
+    CarrozzeriaAudioState, CarrozzeriaDisplayGeom, CarrozzeriaFhp999Controller,
+    CarrozzeriaFhp999VfdUniform, VfdCarPioneerCarrozzeriaController,
+    VfdCarPioneerCarrozzeriaGeometry, VfdCarPioneerCarrozzeriaProvider,
     VfdCarSonyXe744Controller, VfdCarSonyXe744Geometry, VfdCarSonyXe744Provider,
     VfdCarSonyXe744Uniform, Xe744AudioState,
     VfdCarSonyXe90Mk2Controller, VfdCarSonyXe90Mk2Geometry, VfdCarSonyXe90Mk2Provider,

@@ -45,6 +45,7 @@ mod spectrogram_tests;
 mod shader_lint_tests;
 pub mod up897_thermal;
 pub mod vfd_car_alpine_3331;
+pub mod vfd_car_pioneer_carrozzeria;
 pub mod vfd_car_sony_xe744;
 pub mod vfd_car_sony_xe90mk2;
 pub mod vfd_kenwood_kdc;
@@ -92,6 +93,11 @@ pub use up897_thermal::{
 pub use vfd_car_alpine_3331::{
     Alpine3331AudioState, VfdCarAlpine3331Controller, VfdCarAlpine3331Geometry,
     VfdCarAlpine3331Provider, VfdCarAlpine3331Uniform,
+};
+pub use vfd_car_pioneer_carrozzeria::{
+    CarrozzeriaAudioState, CarrozzeriaDisplayGeom, CarrozzeriaFhp999Controller,
+    CarrozzeriaFhp999VfdUniform, VfdCarPioneerCarrozzeriaController,
+    VfdCarPioneerCarrozzeriaGeometry, VfdCarPioneerCarrozzeriaProvider,
 };
 pub use vfd_car_sony_xe744::{
     VfdCarSonyXe744Controller, VfdCarSonyXe744Geometry, VfdCarSonyXe744Provider,

@@ -5,6 +5,7 @@ mod params_c;
 mod params_mastering_e;
 
 pub use catalog::PRESET_CATALOG;
+pub use params_c::CARROZZERIA_FHP999_PARAMS;
 
 use params_a::*;
 use glam::Vec3;
@@ -339,6 +340,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "car-sony-xe744" => "car-sony-xr-c900",
         "car-sony-xe90mk2" => "car-sony-xe744",
         "car-alpine-3331" => "car-alpine-cda9887",
+        "car-pioneer-carrozzeria" => "car-pioneer-p99rs",
         "car-pioneer-p99rs" => "car-alpine-cda9887",
         "car-sony-xr-c900" => "car-pioneer-p99rs",
         "car-alpine-cda9887" => "car-pioneer-p99rs",

@@ -93,6 +93,87 @@ impl SonoraRenderer {
         Ok(bad)
     }
 
+    /// Reads back the sanitized `Rgba16Float` HDR scene buffer (`hdr_clean_tex`) inside `rect`
+    /// (`[x, y, w, h]` pixels) and returns the maximum finite RGB channel value.
+    pub fn peak_hdr_clean_luminance_in_rect(&mut self, rect: [f32; 4]) -> Result<f32, String> {
+        let Some(targets) = self.targets.as_ref() else {
+            return Ok(0.0);
+        };
+        let (tw, th) = (targets.width, targets.height);
+        let x0 = (rect[0].floor().max(0.0) as u32).min(tw);
+        let y0 = (rect[1].floor().max(0.0) as u32).min(th);
+        let x1 = ((rect[0] + rect[2]).ceil().max(0.0) as u32).min(tw);
+        let y1 = ((rect[1] + rect[3]).ceil().max(0.0) as u32).min(th);
+        if x1 <= x0 || y1 <= y0 {
+            return Ok(0.0);
+        }
+        let (rw, rh) = (x1 - x0, y1 - y0);
+        let unpadded_row = rw * 8;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_row = unpadded_row.div_ceil(align) * align;
+        let read_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sonora_hdr_clean_peak_readback"),
+            size: (padded_row * rh) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sonora_hdr_clean_peak_enc"),
+            });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.hdr_clean_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &read_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(rh),
+                },
+            },
+            wgpu::Extent3d {
+                width: rw,
+                height: rh,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(enc.finish()));
+        let slice = read_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|e| format!("hdr peak readback recv failed: {e}"))?
+            .map_err(|e| format!("hdr peak readback map failed: {e:?}"))?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| format!("hdr peak get_mapped_range failed: {e:?}"))?;
+        let mut peak = 0.0_f32;
+        for y in 0..rh {
+            let start = (y * padded_row) as usize;
+            let row = &mapped[start..start + unpadded_row as usize];
+            for px in row.chunks_exact(8) {
+                for c in 0..3 {
+                    let v = f16::from_bits(u16::from_le_bytes([px[c * 2], px[c * 2 + 1]])).to_f32();
+                    if v.is_finite() && v > peak {
+                        peak = v;
+                    }
+                }
+            }
+        }
+        drop(mapped);
+        read_buf.unmap();
+        Ok(peak)
+    }
+
     /// Reads back the half-res Dual-Kawase optical bokeh texture (`kawase_half_tex`) as tightly packed RGBA8 bytes.
     pub fn readback_kawase_half_rgba(&mut self) -> Result<(u32, u32, Vec<u8>), String> {
         let targets = self

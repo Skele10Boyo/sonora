@@ -104,12 +104,16 @@ pub(crate) struct BespokeAuditCliFlags {
     /// Render the 5K21 active modes, 1:1 6 translucent emerald chiclets & 11-band VFD crop, Dual-Bay alpine-3331|cda9887 stack, F10 Strip, 390x844 mobile, and silent zero-stop audit PNGs for 1991 Alpine 3331 into artifacts/alpine_3331_audit/.
     #[arg(long)]
     pub alpine_3331_audit_renders: bool,
+
+    /// Render the 16-shot 5K/1080p/F10/mobile/Dual-Bay/silence audit PNGs for 2001 Carrozzeria FH-P999MDR into artifacts/carrozzeria_fhp999_audit/.
+    #[arg(long)]
+    pub carrozzeria_fhp999_audit_renders: bool,
 }
 
 impl BespokeAuditCliFlags {
     pub(crate) fn run_if_requested(&self) -> Result<bool, String> {
         let mut ran = false;
-        let checks: [(bool, fn() -> Result<(), String>); 26] = [
+        let checks: [(bool, fn() -> Result<(), String>); 27] = [
             (self.ta_e2000_audit_renders, sonora_bench::render_ta_e2000_audit_pngs),
             (self.ta_n77es_audit_renders, sonora_bench::render_ta_n77es_audit_pngs),
             (self.str_d2020_audit_renders, sonora_bench::render_str_d2020_audit_pngs),
@@ -127,6 +131,7 @@ impl BespokeAuditCliFlags {
             (self.xe744_audit_renders, sonora_bench::render_xe744_audit_pngs),
             (self.xe90mk2_audit_renders, sonora_bench::render_xe90mk2_audit_pngs),
             (self.alpine_3331_audit_renders, sonora_bench::render_alpine_3331_audit_pngs),
+            (self.carrozzeria_fhp999_audit_renders, sonora_bench::render_carrozzeria_fhp999_audit_pngs),
             (self.seq_711_audit_renders, sonora_bench::render_seq_711_audit_pngs),
             (self.sh_8066_audit_renders, sonora_bench::render_sh_8066_audit_pngs),
             (self.se_9_audit_renders, sonora_bench::render_se_9_audit_pngs),

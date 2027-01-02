@@ -5,6 +5,7 @@ pub mod faceplate_kenwood_kdc;
 pub mod faceplate_mhc_99es;
 pub mod faceplate_pcb_enig;
 pub mod faceplate_pcb_kapton;
+pub mod faceplate_pioneer_carrozzeria;
 pub mod faceplate_registry;
 pub mod faceplate_seq_333;
 pub mod faceplate_seq_411;

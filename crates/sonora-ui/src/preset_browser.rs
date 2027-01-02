@@ -132,6 +132,7 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
             HardwareDisplayKind::VfdCarSonyXe744
                 | HardwareDisplayKind::VfdCarSonyXe90Mk2
                 | HardwareDisplayKind::VfdCarAlpine3331
+                | HardwareDisplayKind::VfdCarPioneerCarrozzeria
         )
     {
         "W03"

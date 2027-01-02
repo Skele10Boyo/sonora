@@ -60,7 +60,8 @@ pub(crate) fn build_default_controller_registry(
         PcbKaptonFlexProvider, RtaWave11Provider,
         RtaWave12Provider, ScopeProvider, ScopesWave13Provider, ScopesWave14Provider,
         SpectrogramProvider, Up897ThermalProvider, VfdCarAlpine3331Provider,
-        VfdCarSonyXe744Provider, VfdCarSonyXe90Mk2Provider, VfdKenwoodKdcProvider,
+        VfdCarPioneerCarrozzeriaProvider, VfdCarSonyXe744Provider, VfdCarSonyXe90Mk2Provider,
+        VfdKenwoodKdcProvider,
         VfdMhc99EsProvider,
         VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider, VfdSeq711Provider,
         VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrAv850Provider, VfdStrD1011SProvider,
@@ -98,6 +99,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(VfdCarSonyXe744Provider::new(device, audio_group0));
     reg.register(VfdCarSonyXe90Mk2Provider::new(device, audio_group0));
     reg.register(VfdCarAlpine3331Provider::new(device, audio_group0));
+    reg.register(VfdCarPioneerCarrozzeriaProvider::new(device, audio_group0));
     reg.register(VfdSonyXrC900Provider::new(device, audio_group0));
     reg.register(VfdKenwoodKdcProvider::new(device, audio_group0));
     reg.register(VfdTaE1000Provider::new(device, audio_group0));

@@ -397,171 +397,18 @@ pub(super) fn verify_silent_cutout_pixels(
                 }
             }
         }
-        SilentAuditCheck::P99RsOel => {
-            let go = sonora_render::displays::oel_pioneer_p99rs::OelPioneerP99RsGeometry::compute(vw, vh, false);
-            let (gy0, gy1) = (vy0 + go.plot_y0 as usize + 1, (vy0 + go.plot_y0 as usize + go.plot_h as usize - 1).min(h as usize));
-            let (gx0, gx1) = (vx0 + go.plot_x0 as usize, (vx0 + go.plot_x0 as usize + go.plot_w as usize).min(ws));
-            for y in gy0..gy1 {
-                for x in gx0..gx1 {
-                    let off = (y * ws + x) * 4;
-                    let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
-                    if (r > 175 && g > 185 && b > 195) || (b > 170 && b > r.saturating_add(40) && g > 110) { bad += 1; }
-                }
-            }
-        }
-        SilentAuditCheck::SonyXrC900Vfd => {
-            let gv = sonora_render::displays::vfd_sony_xrc900::VfdSonyXrC900Geometry::compute(vw, vh, false);
-            let (gy0, gy1) = ((vy0 + gv.plot_y0.round() as usize + 1).min(h as usize), (vy0 + (gv.plot_y0 + gv.plot_h).round() as usize).saturating_sub(1).min(h as usize));
-            let (gx0, gx1) = ((vx0 + gv.plot_x0.round() as usize).min(ws), (vx0 + (gv.plot_x0 + gv.plot_w).round() as usize).min(ws));
-            let eq0_y = vy0 + (gv.plot_y0 + gv.plot_h * 0.5).round() as usize;
-            for y in gy0..gy1 {
-                if y.abs_diff(eq0_y) <= 4 { continue; }
-                for x in gx0..gx1 {
-                    let off = (y * ws + x) * 4;
-                    let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
-                    if (g > 150 && b > 155 && g > r.saturating_add(45)) || (r > 180 && g > 100 && b < 90) || (r > 190 && g < 110 && b < 110) { bad += 1; }
-                }
-            }
-        }
-        SilentAuditCheck::Cda9887BioLite => {
-            let gs = sonora_render::displays::biolite_alpine_cda9887::BioliteAlpineCda9887Geometry::compute(vw, vh, false);
-            let (gy0, gy1) = (vy0 + gs.plot_y0 as usize + 1, (vy0 + gs.plot_y0 as usize + gs.plot_h as usize - 1).min(h as usize));
-            let (gx0, gx1) = (vx0 + gs.rta_x0_mode0 as usize, (vx0 + gs.rta_x0_mode0 as usize + gs.rta_w_mode0 as usize).min(ws));
-            for y in gy0..gy1 {
-                for x in gx0..gx1 {
-                    let off = (y * ws + x) * 4;
-                    if rgba_silent[off] > 185 && rgba_silent[off + 1] > 198 && rgba_silent[off + 2] > 208 { bad += 1; }
-                }
-            }
-            let (cab_x0, cab_w) = (vx0 as f32 + gs.cabin_x0 as f32, gs.cabin_w as f32);
-            let (cab_cx, cab_cy) = (cab_x0 + cab_w * 0.5, vy0 as f32 + gs.plot_y0 as f32 + gs.plot_h as f32 * 0.49);
-            let cw_car = (cab_w * 0.58).min(gs.plot_h as f32 * 0.64);
-            let ch_car = (gs.plot_h as f32 * 0.80).min(cab_w * 0.82);
-            let (listen_x, listen_y) = (cab_cx - cw_car * 0.20, cab_cy - ch_car * 0.08);
-            for y in gy0..gy1 {
-                for x in (cab_x0.round() as usize)..((cab_x0 + cab_w).round() as usize).min(ws) {
-                    if ((x as f32 - listen_x).abs() < cw_car * 0.11) && ((y as f32 - listen_y).abs() < cw_car * 0.11) { continue; }
-                    let off = (y * ws + x) * 4;
-                    let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
-                    if g > 140 && g > r.saturating_add(55) && g > b.saturating_add(25) { bad += 1; }
-                }
-            }
-        }
-        SilentAuditCheck::KenwoodKdcFl => {
-            let gk = sonora_render::displays::vfd_kenwood_kdc::VfdKenwoodKdcGeometry::compute(vw, vh, false);
-            for (rx, ry, rw, rh) in [(gk.sub_x0, gk.sub_y0, gk.sub_w, gk.sub_h), (gk.plot_x0, gk.plot_y0, gk.plot_w, gk.plot_h)] {
-                let (x0, x1) = ((vx0 + rx.round() as usize + 1).min(ws), (vx0 + (rx + rw).round() as usize).saturating_sub(1).min(ws));
-                let (y0, y1) = ((vy0 + ry.round() as usize + 1).min(h as usize), (vy0 + (ry + rh).round() as usize).saturating_sub(1).min(h as usize));
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        let off = (y * ws + x) * 4;
-                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
-                        if (g > 150 && b > 165 && g > r.saturating_add(45)) || (g > 165 && g > r.saturating_add(55))
-                            || (r > 185 && g > 130 && b < 100) || (r > 190 && g < 110 && b < 110) { bad += 1; }
-                    }
-                }
-            }
-        }
-        SilentAuditCheck::CarSonyXe744Vfd => {
-            let gx = sonora_render::displays::vfd_car_sony_xe744::VfdCarSonyXe744Geometry::compute(vw, vh, false);
-            for rect in [gx.sub_rect, gx.bands_rect, gx.side_rect] {
-                let x0 = (vx0 + rect[0].round() as usize + 1).min(ws);
-                let x1 = (vx0 + (rect[0] + rect[2]).round() as usize).saturating_sub(1).min(ws);
-                let y0 = (vy0 + rect[1].round() as usize + 1).min(h as usize);
-                let y1 = (vy0 + (rect[1] + rect[3]).round() as usize).saturating_sub(1).min(h as usize);
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        let off = (y * ws + x) * 4;
-                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
-                        if (g > 120 && b > 110 && g > r.saturating_add(24))
-                            || (r > 130 && g > 80 && b < 95)
-                            || (r > 140 && r > g.saturating_add(25) && r > b.saturating_add(30))
-                            || (r > 180 && g > 185 && b > 190)
-                        {
-                            bad += 1;
-                        }
-                    }
-                }
-            }
-        }
-        SilentAuditCheck::CarSonyXe90Mk2Vfd => {
-            let gx = sonora_render::displays::vfd_car_sony_xe90mk2::VfdCarSonyXe90Mk2Geometry::compute(
-                vw, vh, false,
-            );
-            let sx = vw as f32 / gx.total_w.max(1) as f32;
-            let sy = vh as f32 / gx.total_h.max(1) as f32;
-            let scale_r = |r: [f32; 4]| [r[0] * sx, r[1] * sy, r[2] * sx, r[3] * sy];
-            let max_x = (vx0 + vw as usize).saturating_sub(1).min(ws);
-            let max_y = (vy0 + vh as usize).saturating_sub(1).min(h as usize);
-            let interior = [2.0, 2.0, vw.saturating_sub(4) as f32, vh.saturating_sub(4) as f32];
-            for rect in [
-                scale_r(gx.l_ladder_rect),
-                scale_r(gx.sub_rect),
-                scale_r(gx.bands_rect),
-                scale_r(gx.badge_rect),
-                scale_r(gx.r_ladder_rect),
-                interior,
-            ] {
-                let x0 = (vx0 + rect[0].round() as usize + 1).min(max_x);
-                let x1 = (vx0 + (rect[0] + rect[2]).round() as usize)
-                    .saturating_sub(1)
-                    .min(max_x);
-                let y0 = (vy0 + rect[1].round() as usize + 1).min(max_y);
-                let y1 = (vy0 + (rect[1] + rect[3]).round() as usize)
-                    .saturating_sub(1)
-                    .min(max_y);
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        let off = (y * ws + x) * 4;
-                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
-                        if (g > 120 && b > 110 && g > r.saturating_add(24))
-                            || (r > 130 && g > 80 && b < 95)
-                            || (r > 140 && r > g.saturating_add(25) && r > b.saturating_add(30))
-                            || (r > 180 && g > 185 && b > 190)
-                        {
-                            bad += 1;
-                        }
-                    }
-                }
-            }
-        }
-        SilentAuditCheck::CarAlpine3331Vfd => {
-            let ga = sonora_render::displays::vfd_car_alpine_3331::VfdCarAlpine3331Geometry::compute(
-                vw, vh, false,
-            );
-            let sx = vw as f32 / ga.total_w.max(1) as f32;
-            let sy = vh as f32 / ga.total_h.max(1) as f32;
-            let scale_r = |r: [f32; 4]| [r[0] * sx, r[1] * sy, r[2] * sx, r[3] * sy];
-            let max_x = (vx0 + vw as usize).saturating_sub(1).min(ws);
-            let max_y = (vy0 + vh as usize).saturating_sub(1).min(h as usize);
-            let interior = [2.0, 2.0, vw.saturating_sub(4) as f32, vh.saturating_sub(4) as f32];
-            for rect in [
-                scale_r(ga.sub_rect),
-                scale_r(ga.bands_rect),
-                scale_r(ga.side_rect),
-                interior,
-            ] {
-                let x0 = (vx0 + rect[0].round() as usize + 1).min(max_x);
-                let x1 = (vx0 + (rect[0] + rect[2]).round() as usize)
-                    .saturating_sub(1)
-                    .min(max_x);
-                let y0 = (vy0 + rect[1].round() as usize + 1).min(max_y);
-                let y1 = (vy0 + (rect[1] + rect[3]).round() as usize)
-                    .saturating_sub(1)
-                    .min(max_y);
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        let off = (y * ws + x) * 4;
-                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
-                        if (g > 115 && g > r.saturating_add(24))
-                            || (r > 135 && r > g.saturating_add(25) && r > b.saturating_add(30))
-                            || (r > 170 && g > 180 && b > 100)
-                            || (r > 180 && g > 185 && b > 190)
-                        {
-                            bad += 1;
-                        }
-                    }
-                }
+        other @ (SilentAuditCheck::P99RsOel
+        | SilentAuditCheck::SonyXrC900Vfd
+        | SilentAuditCheck::Cda9887BioLite
+        | SilentAuditCheck::KenwoodKdcFl
+        | SilentAuditCheck::CarSonyXe744Vfd
+        | SilentAuditCheck::CarSonyXe90Mk2Vfd
+        | SilentAuditCheck::CarAlpine3331Vfd
+        | SilentAuditCheck::CarPioneerCarrozzeriaVfd) => {
+            if let Some(car_bad) = super::bespoke_silent_checks_car::verify_car_silent_cutout_pixels(
+                other, rgba_silent, ws, h as usize, vx0, vy0, vw, vh,
+            ) {
+                bad += car_bad;
             }
         }
     }

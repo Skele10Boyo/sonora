@@ -265,7 +265,14 @@ fn preset_catalog_preserves_exact_92_index_order() {
     let actual: Vec<&str> = PRESET_CATALOG.iter().map(|p| p.id).collect();
     assert_eq!(actual.as_slice(), &expected);
     assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count(), 40);
-    assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 26);
+    assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 27);
+    assert_eq!(PRESET_CATALOG.iter().filter(|p| !p.has_bespoke_faceplate).count(), 65);
+    let fhp = &PRESET_CATALOG[15];
+    assert_eq!(fhp.id, "car-pioneer-carrozzeria");
+    assert!(fhp.has_bespoke_faceplate);
+    assert_eq!(fhp.params.len(), 3);
+    let param_ids: Vec<&str> = fhp.params.iter().map(|d| d.id).collect();
+    assert_eq!(param_ids, vec!["fhp999_disp_theater", "fhp999_sfc_mode", "fhp999_oel_dimmer"]);
 }
 
 #[test]
@@ -292,6 +299,7 @@ fn default_companion_preset_pairs_matched_units_cleanly() {
     assert_eq!(default_companion_preset_id("car-sony-xe744"), "car-sony-xr-c900");
     assert_eq!(default_companion_preset_id("car-sony-xe90mk2"), "car-sony-xe744");
     assert_eq!(default_companion_preset_id("car-alpine-3331"), "car-alpine-cda9887");
+    assert_eq!(default_companion_preset_id("car-pioneer-carrozzeria"), "car-pioneer-p99rs");
     assert_eq!(default_companion_preset_id("car-pioneer-p99rs"), "car-alpine-cda9887");
     assert_eq!(default_companion_preset_id("car-sony-xr-c900"), "car-pioneer-p99rs");
     assert_eq!(default_companion_preset_id("car-alpine-cda9887"), "car-pioneer-p99rs");

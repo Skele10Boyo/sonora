@@ -1,9 +1,12 @@
 pub mod alpine_3331_audit;
 pub mod av850_audit;
 pub mod bespoke_audit_specs;
+pub mod bespoke_audit_specs_car;
 pub mod bespoke_silent_checks;
+pub mod bespoke_silent_checks_car;
 pub mod bespoke_unit_audit;
 pub mod bespoke_unit_audit_helpers;
+pub mod carrozzeria_fhp999_audit;
 pub mod d1011s_audit;
 pub mod dual_bay_audit;
 pub mod ge90_audit;
@@ -25,6 +28,7 @@ pub mod xe90mk2_audit;
 
 pub use alpine_3331_audit::render_alpine_3331_full_audit as render_alpine_3331_audit_pngs;
 pub use av850_audit::render_av850_full_audit as render_av850_audit_pngs;
+pub use carrozzeria_fhp999_audit::render_carrozzeria_fhp999_full_audit as render_carrozzeria_fhp999_audit_pngs;
 pub use d1011s_audit::render_d1011s_full_audit as render_d1011s_audit_pngs;
 pub use mhc99es_audit::render_mhc99es_full_audit as render_mhc99es_audit_pngs;
 pub use pcb_enig_audit::render_pcb_enig_full_audit as render_pcb_enig_audit_pngs;

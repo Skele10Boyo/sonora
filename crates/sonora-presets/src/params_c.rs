@@ -401,5 +401,40 @@ pub(crate) const ALPINE_3331_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+pub const FHP999_THEATER_OPTS: &[&str] = &[
+    "3D STAGE REFLECTION",
+    "DUAL-SLOPE PRISM RTA",
+    "SFC STUDIO HORIZON",
+];
 
+pub const FHP999_SFC_OPTS: &[&str] = &["STUDIO", "JAZZ", "CLUB", "CONCERT", "FLAT"];
 
+pub const CARROZZERIA_FHP999_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "fhp999_disp_theater",
+        label: "ENT Theater Mode",
+        kind: PresetParamKind::ChoiceEnum {
+            options: FHP999_THEATER_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "fhp999_sfc_mode",
+        label: "SFC Sound Field",
+        kind: PresetParamKind::ChoiceEnum {
+            options: FHP999_SFC_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "fhp999_oel_dimmer",
+        label: "OEL Luminance",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.55,
+            max: 1.35,
+            default: 1.00,
+            step: 0.05,
+            unit: "x",
+        },
+    },
+];
