@@ -21,6 +21,7 @@ pub mod mastering_wave09;
 pub mod mastering_wave10;
 pub mod mastering_wave10_helpers;
 pub mod ndsp_wave15;
+pub mod oel_pioneer_p8600;
 pub mod oel_pioneer_p99rs;
 pub mod oel_sony_rolly;
 pub mod pcb_enig_bus;
@@ -41,6 +42,8 @@ pub mod spectrogram_compute;
 pub mod spectrogram_view;
 #[cfg(test)]
 mod spectrogram_tests;
+#[cfg(test)]
+mod shader_lint_car_tests;
 #[cfg(test)]
 mod shader_lint_tests;
 pub mod up897_thermal;
@@ -73,6 +76,10 @@ pub use biolite_alpine_cda9887::{
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
 pub use legacy_hw_compute::{HardwareDisplayCompute, DISP_H_CRT, DISP_H_VFD, DISP_W_VFD};
 pub use led_klark_dn60::{LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform};
+pub use oel_pioneer_p8600::{
+    OelPioneerP8600Controller, OelPioneerP8600Provider, OelPioneerP8600Uniform,
+    P8600AudioState, P8600DisplayGeom, P8600OelGeometry,
+};
 pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform};
 pub use oel_sony_rolly::{
     OelSonyRollyController, OelSonyRollyGeometry, OelSonyRollyProvider, OelSonyRollyUniform,

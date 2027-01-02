@@ -286,6 +286,22 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel multicolor OEL / Easy-EQ / BBE / volume sync for bespoke `car-pioneer-oel`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_pioneer_p8600_panel(
+        &mut self,
+        _oel_mode: u8,
+        _easy_eq: u8,
+        _oel_brightness: f32,
+        _bbe_on: bool,
+        _auto_eq_on: bool,
+        _user_eq_13_db: [f32; 13],
+        _att_on: bool,
+        _pwr_off: bool,
+        _volume_norm: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel FL/illum/DSP/att/dimmer/volume sync for bespoke `car-kenwood-kdc`.
     #[allow(clippy::too_many_arguments)]
     fn sync_kenwood_kdc_panel(

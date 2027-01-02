@@ -230,6 +230,7 @@ use super::*;
                     | "car-sony-xe90mk2"
                     | "car-alpine-3331"
                     | "car-pioneer-carrozzeria"
+                    | "car-pioneer-oel"
                     | "car-pioneer-p99rs"
                     | "car-sony-xr-c900"
                     | "car-alpine-cda9887"
@@ -269,8 +270,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 27);
-        assert_eq!(false_count, 65);
+        assert_eq!(true_count, 28);
+        assert_eq!(false_count, 64);
     }
 
     #[test]

@@ -1,0 +1,32 @@
+const RESERVED_CAR_WGSL_IDS: &[&str] = &[
+    "active", "meta", "target", "filter", "mod", "sample", "ref", "type", "move", "self", "super",
+    "box", "final", "macro", "match", "override", "priv", "typeof", "unsized", "virtual", "yield",
+    "abstract",
+];
+
+fn assert_car_shaders_clean(shaders: &[(&str, &str)]) {
+    for &(name, src) in shaders {
+        let loc = src.lines().count();
+        assert!(loc < 550, "{name} has {loc} LOC (must stay < 550)");
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !RESERVED_CAR_WGSL_IDS.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}
+
+const PASS_J1_PIONEER_P8600_SHADERS: [(&str, &str); 2] = [
+    ("oel_pioneer_p8600.wgsl", include_str!("../shaders/oel_pioneer_p8600.wgsl")),
+    ("faceplate_pioneer_p8600.wgsl", include_str!("../shaders/faceplate_pioneer_p8600.wgsl")),
+];
+
+#[test]
+fn pass_j1_pioneer_p8600_wgsl_clean_and_under_loc_limit() {
+    assert_car_shaders_clean(&PASS_J1_PIONEER_P8600_SHADERS);
+}

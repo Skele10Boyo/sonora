@@ -27,6 +27,7 @@ pub enum SilentAuditCheck {
     CarSonyXe90Mk2Vfd,
     CarAlpine3331Vfd,
     CarPioneerCarrozzeriaVfd,
+    CarPioneerP8600Oel,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -441,5 +442,6 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
     super::bespoke_audit_specs_car::CAR_SONY_XE90MK2_SPEC,
     super::bespoke_audit_specs_car::CAR_ALPINE_3331_SPEC,
     super::bespoke_audit_specs_car::CAR_PIONEER_CARROZZERIA_SPEC,
+    super::bespoke_audit_specs_car::CAR_PIONEER_P8600_SPEC,
     super::bespoke_audit_specs_car::CAR_KENWOOD_KDC_SPEC,
 ];

@@ -171,10 +171,7 @@ impl HardwareDisplayKind {
     }
 
     pub const fn is_wave04_car_oel(self) -> bool {
-        matches!(
-            self,
-            Self::OelCarPioneerDehP8600 | Self::VfdCarSonyBlackPanel
-        )
+        matches!(self, Self::VfdCarSonyBlackPanel)
     }
 
     pub const fn is_wave05_car_vfd(self) -> bool {
@@ -526,6 +523,7 @@ impl PresetMetadata {
                     (FaceplateFinish::BrushedSilverAluminum, [0.14, 0.85, 0.96])
                 }
                 "car-alpine-cda9887"
+                | "car-pioneer-oel"
                 | "car-kenwood-kdc"
                 | "car-eclipse-dsp"
                 | "car-sony-cdx-m8800" => {

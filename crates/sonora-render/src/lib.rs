@@ -16,8 +16,11 @@ pub mod quality;
 pub mod renderer;
 mod renderer_composite;
 mod renderer_frame;
+mod renderer_frame_waves;
 mod renderer_lifecycle;
 mod renderer_readback;
+#[cfg(test)]
+mod dual_bay_wave_j_tests;
 pub mod stage_optics;
 pub mod sanctuary;
 pub mod wangan;
@@ -77,6 +80,9 @@ pub use faceplates::{
         CarrozzeriaFhp999Faceplate, CarrozzeriaFhp999Layout, CarrozzeriaFhp999State,
         CarrozzeriaFhp999Uniform,
     },
+    faceplate_pioneer_p8600::{
+        PioneerP8600Faceplate, PioneerP8600Layout, PioneerP8600State, PioneerP8600Uniform,
+    },
     faceplate_sony_xe744::{
         SonyXe744Faceplate, SonyXe744Layout, SonyXe744State, SonyXe744Uniform,
     },
@@ -126,6 +132,8 @@ pub use displays::{
     GoniometerProvider, HardwareDisplayCompute,
     KenwoodKdcVfdDisplay, LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform,
     LoudnessController, LoudnessPipelines, LoudnessProvider,
+    OelPioneerP8600Controller, OelPioneerP8600Provider, OelPioneerP8600Uniform,
+    P8600AudioState, P8600DisplayGeom, P8600OelGeometry,
     OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform,
     OelSonyRollyController, OelSonyRollyGeometry, OelSonyRollyProvider, OelSonyRollyUniform,
     PcbEnigAudioState, PcbEnigBusController, PcbEnigBusGeometry, PcbEnigBusProvider,

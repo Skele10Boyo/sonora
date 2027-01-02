@@ -56,7 +56,7 @@ pub(crate) fn build_default_controller_registry(
 ) -> DisplayControllerRegistry {
     use crate::displays::{
         BioliteAlpineCda9887Provider, GoniometerProvider, LedKlarkDn60Provider, LoudnessProvider,
-        NdspWave15Provider, OelPioneerP99RsProvider, OelSonyRollyProvider, PcbEnigBusProvider,
+        NdspWave15Provider, OelPioneerP8600Provider, OelPioneerP99RsProvider, OelSonyRollyProvider, PcbEnigBusProvider,
         PcbKaptonFlexProvider, RtaWave11Provider,
         RtaWave12Provider, ScopeProvider, ScopesWave13Provider, ScopesWave14Provider,
         SpectrogramProvider, Up897ThermalProvider, VfdCarAlpine3331Provider,
@@ -94,6 +94,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(VfdSe9Provider::new(device, audio_group0));
     reg.register(VfdTechnicsGe90Provider::new(device, audio_group0));
     reg.register(LedKlarkDn60Provider::new(device, audio_group0));
+    reg.register(OelPioneerP8600Provider::new(device, audio_group0));
     reg.register(OelPioneerP99RsProvider::new(device, audio_group0));
     reg.register(BioliteAlpineCda9887Provider::new(device, audio_group0));
     reg.register(VfdCarSonyXe744Provider::new(device, audio_group0));

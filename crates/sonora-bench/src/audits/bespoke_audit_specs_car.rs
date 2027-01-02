@@ -165,6 +165,31 @@ pub const CAR_PIONEER_CARROZZERIA_SPEC: BespokeAuditSpec = BespokeAuditSpec {
     rng_seed: 0x999D_2001,
 };
 
+pub const CAR_PIONEER_P8600_SPEC: BespokeAuditSpec = BespokeAuditSpec {
+    preset_id: "car-pioneer-oel",
+    label: "2004 Pioneer Premier DEH-P8600MP",
+    out_dir: "artifacts/pioneer_p8600_audit",
+    file_5k: "01_p8600_faceplate_5k_5120x1440.png",
+    file_1080_tune: "02_p8600_faceplate_1080p_with_tune.png",
+    file_crop_header: "03_crop_1to1_5k_p8600_knob_and_brow_decals.png",
+    file_crop_display: "04_crop_1to1_5k_p8600_oel_detail.png",
+    file_bare_5k: "05_p8600_bare_5k_5120x1440.png",
+    file_silent_1080: "06_p8600_silent_1080p.png",
+    audit_params: &[
+        ("oel_mode", 0.0),
+        ("easy_eq", 0.0),
+        ("oel_brightness", 1.00),
+        ("preset_idx", 0.0),
+    ],
+    mock_params: &[
+        ("ENT OEL Display Mode", "3D HORIZON + 16-BAND RTA", 0.0),
+        ("Easy-EQ / BBE Curve", "SUPER BASS", 0.0),
+        ("OEL Brightness", "1.00 x", 0.5625),
+    ],
+    silent_check: SilentAuditCheck::CarPioneerP8600Oel,
+    rng_seed: 0x8600_2004,
+};
+
 pub const CAR_KENWOOD_KDC_SPEC: BespokeAuditSpec = BespokeAuditSpec {
     preset_id: "car-kenwood-kdc",
     label: "Kenwood eXcelon KDC-X969",

@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use super::{
     alpine_cda_9887, faceplate_alpine_3331, faceplate_kenwood_kdc, faceplate_mhc_99es,
-    faceplate_pcb_enig, faceplate_pcb_kapton, faceplate_pioneer_carrozzeria, faceplate_seq_333,
+    faceplate_pcb_enig, faceplate_pcb_kapton, faceplate_pioneer_carrozzeria,
+    faceplate_pioneer_p8600, faceplate_seq_333,
     faceplate_seq_411, faceplate_sony_rolly, faceplate_sony_xe744, faceplate_sony_xe90mk2,
     faceplate_sony_xrc900, faceplate_str_av850, faceplate_str_d1011s, faceplate_str_d2020,
     faceplate_ta_e1000, faceplate_ta_e9000, faceplate_technics_ge90, faceplate_up897, klark_dn60,
@@ -44,6 +45,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
             | "car-sony-xe90mk2"
             | "car-alpine-3331"
             | "car-pioneer-carrozzeria"
+            | "car-pioneer-oel"
             | "car-pioneer-p99rs"
             | "car-sony-xr-c900"
             | "car-alpine-cda9887"
@@ -231,6 +233,14 @@ pub fn create_bespoke_faceplate(
                 materials,
             ),
         )),
+        "car-pioneer-oel" => Some(Box::new(
+            faceplate_pioneer_p8600::PioneerP8600Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "car-pioneer-p99rs" => Some(Box::new(
             pioneer_p99rs::PioneerP99RsFaceplate::new_with_cache(
                 device,
@@ -272,7 +282,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_twenty_seven_bespoke_units() {
+    fn registry_covers_all_twenty_eight_bespoke_units() {
         for id in [
             "sony-up897-thermal",
             "sony-rolly-kinetic",
@@ -297,6 +307,7 @@ mod tests {
             "car-sony-xe90mk2",
             "car-alpine-3331",
             "car-pioneer-carrozzeria",
+            "car-pioneer-oel",
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",

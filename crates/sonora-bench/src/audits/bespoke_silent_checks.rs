@@ -404,7 +404,8 @@ pub(super) fn verify_silent_cutout_pixels(
         | SilentAuditCheck::CarSonyXe744Vfd
         | SilentAuditCheck::CarSonyXe90Mk2Vfd
         | SilentAuditCheck::CarAlpine3331Vfd
-        | SilentAuditCheck::CarPioneerCarrozzeriaVfd) => {
+        | SilentAuditCheck::CarPioneerCarrozzeriaVfd
+        | SilentAuditCheck::CarPioneerP8600Oel) => {
             if let Some(car_bad) = super::bespoke_silent_checks_car::verify_car_silent_cutout_pixels(
                 other, rgba_silent, ws, h as usize, vx0, vy0, vw, vh,
             ) {

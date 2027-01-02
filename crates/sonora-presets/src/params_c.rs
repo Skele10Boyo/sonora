@@ -438,3 +438,47 @@ pub const CARROZZERIA_FHP999_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+
+pub const P8600_OEL_MODE_OPTS: &[&str] = &[
+    "3D HORIZON + 16-BAND RTA",
+    "13-BAND AUTO-EQ + DOT MATRIX",
+    "DUAL ANALOG VU + RTA BRIDGE",
+];
+
+pub const P8600_EASY_EQ_OPTS: &[&str] = &[
+    "SUPER BASS",
+    "POWERFUL",
+    "NATURAL",
+    "VOCAL",
+    "FLAT",
+];
+
+pub const PIONEER_P8600_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "p8600_oel_mode",
+        label: "ENT OEL Display Mode",
+        kind: PresetParamKind::ChoiceEnum {
+            options: P8600_OEL_MODE_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "p8600_easy_eq",
+        label: "Easy-EQ / BBE Curve",
+        kind: PresetParamKind::ChoiceEnum {
+            options: P8600_EASY_EQ_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "p8600_oel_brightness",
+        label: "OEL Brightness",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.55,
+            max: 1.35,
+            default: 1.00,
+            step: 0.05,
+            unit: "x",
+        },
+    },
+];

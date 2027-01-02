@@ -109,14 +109,14 @@ pub(crate) const PRESET_CAR_PIONEER_CARROZZERIA: PresetMetadata = PresetMetadata
 pub(crate) const PRESET_CAR_PIONEER_OEL: PresetMetadata = PresetMetadata {
         id: "car-pioneer-oel",
         title: "Pioneer Premier DEH-P8600MP",
-        subtitle: "1-DIN Motorized Gunmetal · 256x64 Dual-Color Cyan/Amber OEL",
+        subtitle: "2004 1-DIN Motorized Gunmetal \u{00b7} 24-Bit Burr-Brown / 13-Band Auto-EQ \u{00b7} Multicolor OEL",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OelCarPioneerDehP8600,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
-        material_set: "champagne_es_aluminum",
+        material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
             target: Vec3::new(0.0, -0.003, -0.004),
             yaw_rad: 0.15,
@@ -127,7 +127,7 @@ pub(crate) const PRESET_CAR_PIONEER_OEL: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_OEL_PARAMS,
+        params: PIONEER_P8600_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_PIONEER_P99RS: PresetMetadata = PresetMetadata {
