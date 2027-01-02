@@ -250,6 +250,24 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel 11-band + SUB phase/LPF / chiclets / dimmer sync for bespoke `car-alpine-3331`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_alpine_3331_panel(
+        &mut self,
+        _disp_mode: u8,
+        _sub_phase_lpf: u8,
+        _emerald_dimmer: f32,
+        _eq_defeat: bool,
+        _preset_idx: u8,
+        _selected_band: u8,
+        _eq_11_db: [f32; 11],
+        _sub_level: f32,
+        _input_fader_norm: f32,
+        _pwr_off: bool,
+        _memory_armed: bool,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel FL/illum/DSP/att/dimmer/volume sync for bespoke `car-kenwood-kdc`.
     #[allow(clippy::too_many_arguments)]
     fn sync_kenwood_kdc_panel(

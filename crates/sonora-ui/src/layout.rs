@@ -217,6 +217,7 @@ mod tests {
                 "technics-vfd",
                 "car-sony-xe744",
                 "car-sony-xe90mk2",
+                "car-alpine-3331",
                 "car-pioneer-p99rs",
                 "car-sony-xr-c900",
                 "car-alpine-cda9887",

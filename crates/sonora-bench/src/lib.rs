@@ -17,7 +17,7 @@ pub use audits::{
     render_ta_e2000_audit_pngs,
     render_ta_e9000_audit_pngs, render_ta_n77es_audit_pngs,
     render_ui_decal_audit_pngs, render_up897_audit_pngs, render_vectorscope_5k_audit_pngs,
-    render_xe744_audit_pngs, render_xe90mk2_audit_pngs,
+    render_xe744_audit_pngs, render_xe90mk2_audit_pngs, render_alpine_3331_audit_pngs,
     BespokeAuditSpec, BESPOKE_AUDIT_SPECS,
 };
 pub use gates::{

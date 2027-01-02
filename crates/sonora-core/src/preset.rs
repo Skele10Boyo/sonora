@@ -167,10 +167,7 @@ impl HardwareDisplayKind {
     }
 
     pub const fn is_wave03_car_vfd(self) -> bool {
-        matches!(
-            self,
-            Self::VfdCarAlpine3331 | Self::VfdCarPioneerCarrozzeria
-        )
+        matches!(self, Self::VfdCarPioneerCarrozzeria)
     }
 
     pub const fn is_wave04_car_oel(self) -> bool {

@@ -525,6 +525,45 @@ pub(super) fn verify_silent_cutout_pixels(
                 }
             }
         }
+        SilentAuditCheck::CarAlpine3331Vfd => {
+            let ga = sonora_render::displays::vfd_car_alpine_3331::VfdCarAlpine3331Geometry::compute(
+                vw, vh, false,
+            );
+            let sx = vw as f32 / ga.total_w.max(1) as f32;
+            let sy = vh as f32 / ga.total_h.max(1) as f32;
+            let scale_r = |r: [f32; 4]| [r[0] * sx, r[1] * sy, r[2] * sx, r[3] * sy];
+            let max_x = (vx0 + vw as usize).saturating_sub(1).min(ws);
+            let max_y = (vy0 + vh as usize).saturating_sub(1).min(h as usize);
+            let interior = [2.0, 2.0, vw.saturating_sub(4) as f32, vh.saturating_sub(4) as f32];
+            for rect in [
+                scale_r(ga.sub_rect),
+                scale_r(ga.bands_rect),
+                scale_r(ga.side_rect),
+                interior,
+            ] {
+                let x0 = (vx0 + rect[0].round() as usize + 1).min(max_x);
+                let x1 = (vx0 + (rect[0] + rect[2]).round() as usize)
+                    .saturating_sub(1)
+                    .min(max_x);
+                let y0 = (vy0 + rect[1].round() as usize + 1).min(max_y);
+                let y1 = (vy0 + (rect[1] + rect[3]).round() as usize)
+                    .saturating_sub(1)
+                    .min(max_y);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if (g > 115 && g > r.saturating_add(24))
+                            || (r > 135 && r > g.saturating_add(25) && r > b.saturating_add(30))
+                            || (r > 170 && g > 180 && b > 100)
+                            || (r > 180 && g > 185 && b > 190)
+                        {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if bad > 0 {

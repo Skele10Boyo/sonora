@@ -359,3 +359,47 @@ pub(crate) const SONY_XE90MK2_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const ALPINE_3331_DISP_MODE_OPTS: &[&str] = &[
+    "11-BAND RTA + PEAK",
+    "EQ CURVE + RTA",
+    "DUAL PEAK HOLD",
+];
+
+pub(crate) const ALPINE_3331_SUB_PHASE_LPF_OPTS: &[&str] = &[
+    "SUB OFF",
+    "80 Hz / 0\u{00b0} NORM",
+    "80 Hz / 180\u{00b0} REV",
+    "120 Hz / 0\u{00b0} NORM",
+];
+
+pub(crate) const ALPINE_3331_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "a3331_disp_mode",
+        label: "Display Mode",
+        kind: PresetParamKind::ChoiceEnum {
+            options: ALPINE_3331_DISP_MODE_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "a3331_sub_phase_lpf",
+        label: "Sub Phase / LPF",
+        kind: PresetParamKind::ChoiceEnum {
+            options: ALPINE_3331_SUB_PHASE_LPF_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "a3331_emerald_dimmer",
+        label: "Emerald / VFD Dimmer",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.25,
+            max: 1.0,
+            default: 0.92,
+            step: 0.01,
+            unit: "",
+        },
+    },
+];
+
+

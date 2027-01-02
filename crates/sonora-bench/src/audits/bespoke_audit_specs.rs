@@ -25,6 +25,7 @@ pub enum SilentAuditCheck {
     PcbKaptonFlex,
     CarSonyXe744Vfd,
     CarSonyXe90Mk2Vfd,
+    CarAlpine3331Vfd,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -527,6 +528,32 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
         ],
         silent_check: SilentAuditCheck::CarSonyXe90Mk2Vfd,
         rng_seed: 0x9002_1991,
+    },
+    BespokeAuditSpec {
+        preset_id: "car-alpine-3331",
+        label: "1991 Alpine 3331 11-Band EQ",
+        out_dir: "artifacts/alpine_3331_audit",
+        file_5k: "01_alpine_3331_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_alpine_3331_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_alpine_3331_decals_and_left_keys.png",
+        file_crop_display: "04_crop_1to1_5k_alpine_3331_vfd_and_chiclets.png",
+        file_bare_5k: "05_alpine_3331_bare_5k_5120x1440.png",
+        file_silent_1080: "06_alpine_3331_silent_1080p.png",
+        audit_params: &[
+            ("disp_mode", 0.0),
+            ("sub_phase_lpf", 1.0),
+            ("emerald_dimmer", 0.92),
+            ("eq_defeat", 0.0),
+            ("preset_idx", 0.0),
+            ("sub_level", 0.78),
+        ],
+        mock_params: &[
+            ("Display Mode", "11-BAND RTA + PEAK", 0.0),
+            ("Sub Phase / LPF", "80 Hz / 0\u{00b0} NORM", 1.0 / 3.0),
+            ("Emerald / VFD Dimmer", "0.92", 0.89),
+        ],
+        silent_check: SilentAuditCheck::CarAlpine3331Vfd,
+        rng_seed: 0x3331_1991,
     },
     BespokeAuditSpec {
         preset_id: "car-kenwood-kdc",

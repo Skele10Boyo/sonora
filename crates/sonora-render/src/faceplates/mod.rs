@@ -1,5 +1,6 @@
 pub mod alpine_cda_9887;
 pub mod decal;
+pub mod faceplate_alpine_3331;
 pub mod faceplate_kenwood_kdc;
 pub mod faceplate_mhc_99es;
 pub mod faceplate_pcb_enig;

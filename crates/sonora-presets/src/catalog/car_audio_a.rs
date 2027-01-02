@@ -61,12 +61,12 @@ pub(crate) const PRESET_CAR_SONY_XE90MK2: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_CAR_ALPINE_3331: PresetMetadata = PresetMetadata {
         id: "car-alpine-3331",
         title: "Alpine 3331 11-Band RTA/EQ",
-        subtitle: "1-DIN Matte-Black Extruded · 6 Emerald Chiclets · 11-Band Matrix",
+        subtitle: "1991 1-DIN Extruded Matte-Black \u{00b7} 6 Translucent Emerald Chiclets \u{00b7} 11-Band RTA/EQ & Sub Phase",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarAlpine3331,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -79,7 +79,7 @@ pub(crate) const PRESET_CAR_ALPINE_3331: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: ALPINE_3331_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_PIONEER_CARROZZERIA: PresetMetadata = PresetMetadata {

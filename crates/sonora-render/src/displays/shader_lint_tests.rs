@@ -489,3 +489,27 @@ fn pass_i2_sony_xe90mk2_wgsl_has_zero_reserved_word_bindings() {
     }
 }
 
+const PASS_I3_ALPINE_3331_SHADERS: [(&str, &str); 2] = [
+    ("vfd_car_alpine_3331.wgsl", include_str!("../shaders/vfd_car_alpine_3331.wgsl")),
+    ("faceplate_alpine_3331.wgsl", include_str!("../shaders/faceplate_alpine_3331.wgsl")),
+];
+
+#[test]
+fn pass_i3_alpine_3331_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_I3_ALPINE_3331_SHADERS);
+    const EXTRA_RESERVED: &[&str] = &["active", "meta", "target", "filter", "mod"];
+    for &(name, src) in &PASS_I3_ALPINE_3331_SHADERS {
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !EXTRA_RESERVED.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}
+
+

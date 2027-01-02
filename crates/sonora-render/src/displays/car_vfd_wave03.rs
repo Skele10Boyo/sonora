@@ -10,15 +10,11 @@ use crate::audio_gpu::AudioGroup0Resources;
 use crate::displays::DiegeticBounceLight;
 
 pub const WAVE03_W: u32 = 1024;
-pub const WAVE03_H_1DIN: u32 = 256;
 pub const WAVE03_H_2DIN: u32 = 384;
 
 const PEAK_HOLD_SEC: f32 = 0.650;
 const PEAK_DECAY_PER_SEC: f32 = 0.62;
 
-pub const BANDS_11_ALPINE_HZ: [f32; 11] = [
-    31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12_000.0, 16_000.0,
-];
 pub const BANDS_15_CARROZZERIA_HZ: [f32; 15] = [
     40.0, 63.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 6300.0,
     10_000.0, 14_000.0, 18_000.0,
@@ -208,10 +204,9 @@ fn sample_band_energy(
     (raw * 1.18 + 0.045 * fin0(transient)).clamp(0.0, 1.0)
 }
 
-/// Shared Wave 03 automotive multi-band VFD compute pipelines compiled once globally.
+/// Shared Wave 03 automotive multi-band VFD compute pipeline compiled once globally.
 pub struct CarVfdWave03Pipelines {
     bgl: wgpu::BindGroupLayout,
-    pipe_alpine3331: wgpu::ComputePipeline,
     pipe_carrozzeria: wgpu::ComputePipeline,
 }
 
@@ -261,10 +256,6 @@ impl CarVfdWave03Pipelines {
 
         Self {
             bgl,
-            pipe_alpine3331: make(
-                "vfd_car_alpine_3331",
-                include_str!("../shaders/vfd_car_alpine_3331.wgsl"),
-            ),
             pipe_carrozzeria: make(
                 "vfd_car_pioneer_carrozzeria",
                 include_str!("../shaders/vfd_car_pioneer_carrozzeria.wgsl"),
@@ -277,12 +268,7 @@ impl CarVfdWave03Pipelines {
         device: &wgpu::Device,
         kind: HardwareDisplayKind,
     ) -> CarVfdWave03Runtime {
-        let (width, height, label) = match kind {
-            HardwareDisplayKind::VfdCarAlpine3331 => {
-                (WAVE03_W, WAVE03_H_1DIN, "sonora_vfd_car_alpine_3331")
-            }
-            _ => (WAVE03_W, WAVE03_H_2DIN, "sonora_vfd_car_pioneer_carrozzeria"),
-        };
+        let (width, height, label) = (WAVE03_W, WAVE03_H_2DIN, "sonora_vfd_car_pioneer_carrozzeria");
 
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -401,15 +387,11 @@ impl CarVfdWave03Pipelines {
         dt_sec: f32,
     ) {
         rt.update_uniform(queue, snap, dt_sec);
-        let pipe = match rt.kind {
-            HardwareDisplayKind::VfdCarAlpine3331 => &self.pipe_alpine3331,
-            _ => &self.pipe_carrozzeria,
-        };
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("sonora_wave03_car_vfd_pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(pipe);
+        pass.set_pipeline(&self.pipe_carrozzeria);
         pass.set_bind_group(0, &audio_group0.bind_group, &[]);
         pass.set_bind_group(1, &rt.bg, &[]);
         pass.dispatch_workgroups(rt.width.div_ceil(16), rt.height.div_ceil(16), 1);
@@ -467,11 +449,7 @@ impl CarVfdWave03Runtime {
     }
 
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
-        let color = match self.kind {
-            HardwareDisplayKind::VfdCarAlpine3331 => [0.16, 0.94, 0.56],
-            HardwareDisplayKind::VfdCarPioneerCarrozzeria => [0.22, 0.86, 1.00],
-            _ => [0.16, 0.92, 0.78],
-        };
+        let color = [0.22, 0.86, 1.00];
         DiegeticBounceLight {
             pos_radius: [0.0, 0.04, 0.14, 0.45],
             color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
@@ -511,17 +489,8 @@ impl CarVfdWave03Runtime {
         }
 
         self.eq_markers = [0.0; 16];
-        match self.kind {
-            HardwareDisplayKind::VfdCarAlpine3331 => {
-                for (i, &hz) in BANDS_11_ALPINE_HZ.iter().enumerate() {
-                    self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
-                }
-            }
-            _ => {
-                for (i, &hz) in BANDS_15_CARROZZERIA_HZ.iter().enumerate() {
-                    self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
-                }
-            }
+        for (i, &hz) in BANDS_15_CARROZZERIA_HZ.iter().enumerate() {
+            self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
         }
     }
 
@@ -555,37 +524,18 @@ impl CarVfdWave03Runtime {
             (self.r_meter - 1.6 * dt).max(target_r)
         };
 
-        match self.kind {
-            HardwareDisplayKind::VfdCarAlpine3331 => {
-                for (i, &fc) in BANDS_11_ALPINE_HZ.iter().enumerate() {
-                    let lv = sample_band_energy(
-                        &snap.bands_512_mid,
-                        Some(&snap.cqt_84),
-                        fc,
-                        i,
-                        11,
-                        tr,
-                        0.74,
-                        1.34,
-                    );
-                    self.step_ballistic(i, lv, dt);
-                }
-            }
-            _ => {
-                for (i, &fc) in BANDS_15_CARROZZERIA_HZ.iter().enumerate() {
-                    let lv = sample_band_energy(
-                        &snap.bands_512_mid,
-                        Some(&snap.cqt_84),
-                        fc,
-                        i,
-                        15,
-                        tr,
-                        0.78,
-                        1.28,
-                    );
-                    self.step_ballistic(i, lv, dt);
-                }
-            }
+        for (i, &fc) in BANDS_15_CARROZZERIA_HZ.iter().enumerate() {
+            let lv = sample_band_energy(
+                &snap.bands_512_mid,
+                Some(&snap.cqt_84),
+                fc,
+                i,
+                15,
+                tr,
+                0.78,
+                1.28,
+            );
+            self.step_ballistic(i, lv, dt);
         }
 
         let mut e_sum = 0.0_f32;
@@ -594,11 +544,7 @@ impl CarVfdWave03Runtime {
                 e_sum += v.clamp(0.0, 1.0);
             }
         }
-        let n_active = match self.kind {
-            HardwareDisplayKind::VfdCarAlpine3331 => 11.0,
-            _ => 15.0,
-        };
-        let e_target = (e_sum / n_active).clamp(0.0, 1.0);
+        let e_target = (e_sum / 15.0).clamp(0.0, 1.0);
         self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
 
         let mut eq_packed = [[0.0_f32; 4]; 8];

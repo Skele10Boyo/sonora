@@ -177,6 +177,14 @@ pub fn compute_cavity_radiance_4zone(
                     mix3([0.141, 0.941, 0.741], amber, 0.30 + 0.50 * crest)
                 }
             }
+            "car-alpine-3331" => {
+                let emerald = accent_override.unwrap_or([0.118, 0.910, 0.471]);
+                if z == 0 {
+                    mix3(emerald, [1.000, 0.290, 0.110], 0.20 + 0.55 * crest)
+                } else {
+                    mix3(emerald, [0.851, 1.000, 0.451], 0.18 + 0.42 * crest)
+                }
+            }
             "car-pioneer-p99rs" => mix3([0.62, 0.84, 1.00], [0.92, 0.96, 1.00], crest * 0.45),
             "car-sony-xr-c900" => {
                 let accent = accent_override.unwrap_or([1.00, 0.62, 0.17]);
@@ -270,6 +278,7 @@ mod tests {
             "klark-dn60-rt60",
             "car-sony-xe744",
             "car-sony-xe90mk2",
+            "car-alpine-3331",
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",
@@ -315,6 +324,7 @@ mod tests {
             "klark-dn60-rt60",
             "car-sony-xe744",
             "car-sony-xe90mk2",
+            "car-alpine-3331",
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",
