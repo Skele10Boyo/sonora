@@ -337,6 +337,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
             }
         }
         "car-sony-xe744" => "car-sony-xr-c900",
+        "car-sony-xe90mk2" => "car-sony-xe744",
         "car-pioneer-p99rs" => "car-alpine-cda9887",
         "car-sony-xr-c900" => "car-pioneer-p99rs",
         "car-alpine-cda9887" => "car-pioneer-p99rs",

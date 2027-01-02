@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::{
     alpine_cda_9887, faceplate_kenwood_kdc, faceplate_mhc_99es, faceplate_pcb_enig,
     faceplate_pcb_kapton, faceplate_seq_333, faceplate_seq_411, faceplate_sony_rolly,
-    faceplate_sony_xe744, faceplate_sony_xrc900, faceplate_str_av850, faceplate_str_d1011s,
+    faceplate_sony_xe744, faceplate_sony_xe90mk2, faceplate_sony_xrc900, faceplate_str_av850, faceplate_str_d1011s,
     faceplate_str_d2020, faceplate_ta_e1000, faceplate_ta_e9000, faceplate_technics_ge90,
     faceplate_up897, klark_dn60, pioneer_p99rs, sansui_se_9, sony_seq_711, sony_ta_e2000,
     sony_ta_n77es, technics_sh_8066, BespokeFaceplate, BrandDecalCache, OpticalMaterialPack,
@@ -40,6 +40,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
             | "sansui-se9-servo"
             | "klark-dn60-rt60"
             | "car-sony-xe744"
+            | "car-sony-xe90mk2"
             | "car-pioneer-p99rs"
             | "car-sony-xr-c900"
             | "car-alpine-cda9887"
@@ -203,6 +204,14 @@ pub fn create_bespoke_faceplate(
                 materials,
             ),
         )),
+        "car-sony-xe90mk2" => Some(Box::new(
+            faceplate_sony_xe90mk2::SonyXe90Mk2Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "car-pioneer-p99rs" => Some(Box::new(
             pioneer_p99rs::PioneerP99RsFaceplate::new_with_cache(
                 device,
@@ -244,7 +253,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_twenty_four_bespoke_units() {
+    fn registry_covers_all_twenty_five_bespoke_units() {
         for id in [
             "sony-up897-thermal",
             "sony-rolly-kinetic",
@@ -266,6 +275,7 @@ mod tests {
             "sansui-se9-servo",
             "klark-dn60-rt60",
             "car-sony-xe744",
+            "car-sony-xe90mk2",
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",

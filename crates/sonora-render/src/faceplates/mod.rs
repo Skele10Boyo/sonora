@@ -9,6 +9,7 @@ pub mod faceplate_seq_333;
 pub mod faceplate_seq_411;
 pub mod faceplate_sony_rolly;
 pub mod faceplate_sony_xe744;
+pub mod faceplate_sony_xe90mk2;
 pub mod faceplate_sony_xrc900;
 pub mod faceplate_str_av850;
 pub mod faceplate_str_d1011s;

@@ -315,3 +315,47 @@ pub(crate) const SONY_XE744_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const XE90_EQ_CONTOUR_OPTS: &[&str] = &[
+    "Flat 0 dB",
+    "Cruiser Loudness",
+    "Vocal Presence",
+    "Punch Sub +6 dB",
+    "Acoustic Smooth",
+];
+
+pub(crate) const XE90_SUB_XOVER_OPTS: &[&str] = &[
+    "SUB OFF",
+    "80 Hz (-12 dB/oct)",
+    "120 Hz (-12 dB/oct)",
+];
+
+pub(crate) const SONY_XE90MK2_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "xe90_eq_contour",
+        label: "EQ Contour",
+        kind: PresetParamKind::ChoiceEnum {
+            options: XE90_EQ_CONTOUR_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "xe90_sub_xover",
+        label: "Sub Crossover",
+        kind: PresetParamKind::ChoiceEnum {
+            options: XE90_SUB_XOVER_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "xe90_amber_dimmer",
+        label: "Amber / VFD Dimmer",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.25,
+            max: 1.0,
+            default: 0.92,
+            step: 0.01,
+            unit: "",
+        },
+    },
+];
+

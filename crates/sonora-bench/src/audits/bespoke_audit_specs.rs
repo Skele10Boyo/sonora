@@ -24,6 +24,7 @@ pub enum SilentAuditCheck {
     PcbEnigBus,
     PcbKaptonFlex,
     CarSonyXe744Vfd,
+    CarSonyXe90Mk2Vfd,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -500,6 +501,32 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
         ],
         silent_check: SilentAuditCheck::CarSonyXe744Vfd,
         rng_seed: 0x7440_1993,
+    },
+    BespokeAuditSpec {
+        preset_id: "car-sony-xe90mk2",
+        label: "Sony XE-90MkII 9-Fader EQ",
+        out_dir: "artifacts/xe90mk2_audit",
+        file_5k: "01_xe90mk2_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_xe90mk2_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_xe90mk2_decals_and_switches.png",
+        file_crop_display: "04_crop_1to1_5k_xe90mk2_vfd_and_faders.png",
+        file_bare_5k: "05_xe90mk2_bare_5k_5120x1440.png",
+        file_silent_1080: "06_xe90mk2_silent_1080p.png",
+        audit_params: &[
+            ("eq_contour", 1.0),
+            ("sub_xover", 1.0),
+            ("amber_dimmer", 0.92),
+            ("eq_enabled", 1.0),
+            ("peak_hold_on", 1.0),
+            ("sub_level", 0.75),
+        ],
+        mock_params: &[
+            ("EQ Contour", "Cruiser Loudness", 0.25),
+            ("Sub Crossover", "80 Hz (-12 dB/oct)", 0.50),
+            ("Amber / VFD Dimmer", "0.92", 0.89),
+        ],
+        silent_check: SilentAuditCheck::CarSonyXe90Mk2Vfd,
+        rng_seed: 0x9002_1991,
     },
     BespokeAuditSpec {
         preset_id: "car-kenwood-kdc",

@@ -37,12 +37,12 @@ pub(crate) const PRESET_CAR_SONY_XE744: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_CAR_SONY_XE90MK2: PresetMetadata = PresetMetadata {
         id: "car-sony-xe90mk2",
         title: "Sony XE-90MkII 9-Fader EQ",
-        subtitle: "1-DIN Console Pod · 9 Amber-LED Sliders · Live RTA Matrix",
+        subtitle: "1-DIN Dual-Tier Analog Pod \u{00b7} 9 Amber-LED Mechanical Faders, 80/120 Hz Sub Xover & Live RTA VFD",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyXe90Mk2,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -55,7 +55,7 @@ pub(crate) const PRESET_CAR_SONY_XE90MK2: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: SONY_XE90MK2_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_ALPINE_3331: PresetMetadata = PresetMetadata {

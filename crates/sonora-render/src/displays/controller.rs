@@ -235,6 +235,21 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel 9-fader EQ / SUB Xover / peak-hold / dimmer sync for bespoke `car-sony-xe90mk2`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_sony_xe90mk2_panel(
+        &mut self,
+        _eq_enabled: bool,
+        _sub_xover: u8,
+        _amber_dimmer: f32,
+        _contour_code: u8,
+        _peak_hold_on: bool,
+        _eq_9_db: [f32; 9],
+        _sub_level: f32,
+        _input_gain_norm: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel FL/illum/DSP/att/dimmer/volume sync for bespoke `car-kenwood-kdc`.
     #[allow(clippy::too_many_arguments)]
     fn sync_kenwood_kdc_panel(

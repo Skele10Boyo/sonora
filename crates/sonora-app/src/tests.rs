@@ -227,6 +227,7 @@ use super::*;
                     | "hw-sony-mhc-99es"
                     | "technics-vfd"
                     | "car-sony-xe744"
+                    | "car-sony-xe90mk2"
                     | "car-pioneer-p99rs"
                     | "car-sony-xr-c900"
                     | "car-alpine-cda9887"
@@ -266,8 +267,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 24);
-        assert_eq!(false_count, 68);
+        assert_eq!(true_count, 25);
+        assert_eq!(false_count, 67);
     }
 
     #[test]

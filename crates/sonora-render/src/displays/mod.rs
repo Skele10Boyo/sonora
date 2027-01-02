@@ -45,6 +45,7 @@ mod spectrogram_tests;
 mod shader_lint_tests;
 pub mod up897_thermal;
 pub mod vfd_car_sony_xe744;
+pub mod vfd_car_sony_xe90mk2;
 pub mod vfd_kenwood_kdc;
 pub mod vfd_mhc_99es;
 pub mod vfd_se_9;
@@ -90,6 +91,10 @@ pub use up897_thermal::{
 pub use vfd_car_sony_xe744::{
     VfdCarSonyXe744Controller, VfdCarSonyXe744Geometry, VfdCarSonyXe744Provider,
     VfdCarSonyXe744Uniform, Xe744AudioState,
+};
+pub use vfd_car_sony_xe90mk2::{
+    VfdCarSonyXe90Mk2Controller, VfdCarSonyXe90Mk2Geometry, VfdCarSonyXe90Mk2Provider,
+    VfdCarSonyXe90Mk2Uniform, Xe90Mk2AudioState,
 };
 pub use vfd_kenwood_kdc::{
     KenwoodKdcVfdDisplay, VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider,
