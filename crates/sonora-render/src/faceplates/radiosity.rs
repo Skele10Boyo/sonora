@@ -198,6 +198,10 @@ pub fn compute_cavity_radiance_4zone(
                 mix3(cyan, [1.000, 0.604, 0.102], 0.22 + 0.58 * crest)
             }
             "car-pioneer-p99rs" => mix3([0.62, 0.84, 1.00], [0.92, 0.96, 1.00], crest * 0.45),
+            "car-sony-blackpanel" => {
+                let ice = accent_override.unwrap_or([0.078, 0.863, 1.000]);
+                mix3(ice, [1.000, 0.161, 0.259], 0.18 + 0.62 * crest)
+            }
             "car-sony-xr-c900" => {
                 let accent = accent_override.unwrap_or([1.00, 0.62, 0.17]);
                 if z >= 2 {
@@ -294,6 +298,7 @@ mod tests {
             "car-pioneer-carrozzeria",
             "car-pioneer-oel",
             "car-pioneer-p99rs",
+            "car-sony-blackpanel",
             "car-sony-xr-c900",
             "car-alpine-cda9887",
             "car-kenwood-kdc",
@@ -342,6 +347,7 @@ mod tests {
             "car-pioneer-carrozzeria",
             "car-pioneer-oel",
             "car-pioneer-p99rs",
+            "car-sony-blackpanel",
             "car-sony-xr-c900",
             "car-alpine-cda9887",
             "car-kenwood-kdc",

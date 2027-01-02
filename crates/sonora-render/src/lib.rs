@@ -70,6 +70,9 @@ pub use faceplates::{
     faceplate_pcb_kapton::{
         PcbKaptonFaceplate, PcbKaptonLayout, PcbKaptonState, PcbKaptonUniform,
     },
+    faceplate_sony_blackpanel::{
+        SonyBlackPanelFaceplate, SonyBlackPanelLayout, SonyBlackPanelState, SonyBlackPanelUniform,
+    },
     faceplate_sony_rolly::{
         SonyRollyFaceplate, SonyRollyLayout, SonyRollyState, SonyRollyUniform,
     },
@@ -152,6 +155,9 @@ pub use displays::{
     CarrozzeriaAudioState, CarrozzeriaDisplayGeom, CarrozzeriaFhp999Controller,
     CarrozzeriaFhp999VfdUniform, VfdCarPioneerCarrozzeriaController,
     VfdCarPioneerCarrozzeriaGeometry, VfdCarPioneerCarrozzeriaProvider,
+    BlackPanelAudioState, BlackPanelDisplayGeom, SonyBlackPanelAudioState,
+    VfdCarSonyBlackPanelController, VfdCarSonyBlackPanelGeometry, VfdCarSonyBlackPanelProvider,
+    VfdCarSonyBlackPanelUniform,
     VfdCarSonyXe744Controller, VfdCarSonyXe744Geometry, VfdCarSonyXe744Provider,
     VfdCarSonyXe744Uniform, Xe744AudioState,
     VfdCarSonyXe90Mk2Controller, VfdCarSonyXe90Mk2Geometry, VfdCarSonyXe90Mk2Provider,

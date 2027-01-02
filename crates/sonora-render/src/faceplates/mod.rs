@@ -10,6 +10,7 @@ pub mod faceplate_pioneer_p8600;
 pub mod faceplate_registry;
 pub mod faceplate_seq_333;
 pub mod faceplate_seq_411;
+pub mod faceplate_sony_blackpanel;
 pub mod faceplate_sony_rolly;
 pub mod faceplate_sony_xe744;
 pub mod faceplate_sony_xe90mk2;

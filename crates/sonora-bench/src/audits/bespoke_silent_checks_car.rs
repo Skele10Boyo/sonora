@@ -272,6 +272,30 @@ pub(super) fn verify_car_silent_cutout_pixels(
                 }
             }
         }
+        SilentAuditCheck::CarSonyBlackPanelFl => {
+            let gm = sonora_render::displays::vfd_car_sony_blackpanel::BlackPanelDisplayGeom::compute(
+                vw, vh, false,
+            );
+            let sx = vw as f32 / gm.total_w.max(1) as f32;
+            let sy = vh as f32 / gm.total_h.max(1) as f32;
+            let sr = |r: [f32; 4]| [r[0] * sx, r[1] * sy, r[2] * sx, r[3] * sy];
+            let max_x = (vx0 + vw as usize).saturating_sub(1).min(ws);
+            let max_y = (vy0 + vh as usize).saturating_sub(1).min(h);
+            let interior = [2.0, 2.0, vw.saturating_sub(4) as f32, vh.saturating_sub(4) as f32];
+            for rect in [sr(gm.rta_mode0_rect), sr(gm.dso_rect), sr(gm.motion_l_rect), sr(gm.motion_r_rect), interior] {
+                let (x0, x1) = ((vx0 + rect[0].round() as usize + 1).min(max_x), (vx0 + (rect[0] + rect[2]).round() as usize).saturating_sub(1).min(max_x));
+                let (y0, y1) = ((vy0 + rect[1].round() as usize + 1).min(max_y), (vy0 + (rect[1] + rect[3]).round() as usize).saturating_sub(1).min(max_y));
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if r > 32 || g > 32 || b > 32 {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+        }
         _ => return None,
     }
     Some(bad)
@@ -354,4 +378,45 @@ pub(super) fn verify_p8600_active_cutout_and_hdr(
         ));
     }
     Ok((cyan_px, amber_px))
+}
+
+/// Verifies active Sony CDX-M600 Active Black Panel cutout contains ice/cyan + warm/crimson FL pixels and `peak_hdr >= 1.30`.
+pub(super) fn verify_sony_blackpanel_active_cutout_and_hdr(
+    rgba: &[u8],
+    w: u32,
+    h: u32,
+    cutout_rect: [f32; 4],
+    peak_hdr: f32,
+) -> Result<(usize, usize), String> {
+    let (vw, vh) = (cutout_rect[2].round() as u32, cutout_rect[3].round() as u32);
+    let (vx0, vy0, ws) = (cutout_rect[0].round() as usize, cutout_rect[1].round() as usize, w as usize);
+    let gm = sonora_render::displays::vfd_car_sony_blackpanel::BlackPanelDisplayGeom::compute(vw, vh, false);
+    let sx = vw as f32 / gm.total_w.max(1) as f32;
+    let sy = vh as f32 / gm.total_h.max(1) as f32;
+    let x0 = (vx0 + (gm.rta_mode0_rect[0] * sx).round() as usize).min(ws);
+    let x1 = (vx0 + ((gm.dso_rect[0] + gm.dso_rect[2]) * sx).round() as usize).min(ws);
+    let y0 = (vy0 + (gm.rta_mode0_rect[1] * sy).round() as usize).min(h as usize);
+    let y1 = (vy0 + ((gm.rta_mode0_rect[1] + gm.rta_mode0_rect[3]) * sy).round() as usize).min(h as usize);
+
+    let (mut ice_px, mut warm_crimson_px) = (0usize, 0usize);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let off = (y * ws + x) * 4;
+            let (r, g, b) = (rgba[off], rgba[off + 1], rgba[off + 2]);
+            if (b > 120 && g > 110 && b > r.saturating_add(25))
+                || (g > 140 && g > r.saturating_add(30))
+            {
+                ice_px += 1;
+            }
+            if r > 140 && r > b.saturating_add(30) {
+                warm_crimson_px += 1;
+            }
+        }
+    }
+    if ice_px < 400 || warm_crimson_px < 100 || peak_hdr < 1.30 {
+        return Err(format!(
+            "car-sony-blackpanel active check failed: ice={ice_px} (min 400) warm_crimson={warm_crimson_px} (min 100) peak_hdr={peak_hdr:.3} (min 1.30)"
+        ));
+    }
+    Ok((ice_px, warm_crimson_px))
 }

@@ -1,341 +1,352 @@
-// 7-Color High-Contrast FL Dot-Matrix Spectrum & DSO Spatial Arc Compute Shader
-// Target: 1024x256 Rgba16Float — 2000 Sony CDX-M600 "Black Panel"
+// Bespoke Multi-Color Active Black Panel FL Compute Shader: 2000 Sony CDX-M600
+// Pattern 0: 13-Band 3D Isometric FL Bars + 3-Arc Elevating DSO Soundstage Radar
+// Pattern 1: Classic Ice-Blue/White/Amber/Crimson ABP Zoned Analyzer + L/R Ladders
+// Pattern 2: 26x16 Fine Dot-Matrix RTA + Live Sharp-Q D-BASS Auto-Level Transfer Spline
+// Strict silence gate: zero emission when signal_gate <= 1e-5 or py < dock_clear_y.
 
-struct SonoraAudioUniform {
-    tempo_and_pulse: vec4<f32>,
-    ballistics: vec4<f32>,
-    spectral_energy: vec4<f32>,
-    loudness_a: vec4<f32>,
-    loudness_key: vec4<f32>,
-    phase_corr_8: array<vec4<f32>, 2>,
-    chroma_12: array<vec4<f32>, 3>,
+struct VfdCarSonyBlackPanelUniform {
+    canvas: vec4<f32>,           // [tw, th, top_rule_y, bot_rule_y]
+    dbass_meter_rect: vec4<f32>, // [x, y, w, h]
+    motion_l_rect: vec4<f32>,    // [x, y, w, h]
+    motion_r_rect: vec4<f32>,    // [x, y, w, h]
+    rta_rect: vec4<f32>,         // [x, y, w, h]
+    dso_rect: vec4<f32>,         // [x, y, w, h]
+    ladder_l_rect: vec4<f32>,    // [x, y, w, h]
+    ladder_r_rect: vec4<f32>,    // [x, y, w, h]
+    dso_and_optics: vec4<f32>,   // [dso_cx, dso_cy, fl_brightness, signal_gate]
+    panel_state: vec4<f32>,      // [abp_pattern, dbass_level, dso_stage, dock_clear_y]
+    stereo_state: vec4<f32>,     // [meter_l, meter_r, stereo_width, motion_phase]
+    dynamics: vec4<f32>,         // [punch, master_rms, rep_on, shuf_on]
+    levels_13: array<vec4<f32>, 4>,
+    peaks_13: array<vec4<f32>, 4>,
+    dbass_curve_13: array<vec4<f32>, 4>,
 };
-
-struct CarWave04OelUniform {
-    levels_32: array<vec4<f32>, 8>,
-    peaks_32: array<vec4<f32>, 8>,
-    eq_curve_32: array<vec4<f32>, 8>,
-    peq_12: array<vec4<f32>, 3>,
-    status_a: vec4<f32>, // [dbfb_on, dbfb_gain_norm, surround_on, venue_code]
-    status_b: vec4<f32>, // [master_volume_norm, dsp_bypass, l_meter, r_meter]
-    anim: vec4<f32>,     // [anim_time_sec, beat_phase, transient_env, stereo_width]
-    tuning: vec4<f32>, // [phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]
-};
-
-@group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
-@group(0) @binding(1) var t_audio_data: texture_2d<f32>;
-@group(0) @binding(2) var s_audio_sampler: sampler;
 
 @group(1) @binding(0) var t_out: texture_storage_2d<rgba16float, write>;
-@group(1) @binding(1) var<uniform> u_oel: CarWave04OelUniform;
+@group(1) @binding(1) var<uniform> u_abp: VfdCarSonyBlackPanelUniform;
+@group(1) @binding(2) var t_ink: texture_2d<f32>;
 
-const BEZEL_SAFE_INSET_PX: f32 = 24.0;
-const PLOT_HEADROOM_CAP: f32 = 0.84;
+fn sq(x: f32) -> f32 { return x * x; }
 
 fn safe_fin(v: f32) -> f32 {
     if (!(v == v) || abs(v) > 1.0e4) { return 0.0; }
     return v;
 }
 
-fn safe_fin3(v: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(safe_fin(v.x), safe_fin(v.y), safe_fin(v.z));
+fn srgb_ch_to_lin(c: f32) -> f32 {
+    let v = clamp(c, 0.0, 1.0);
+    return select(pow((v + 0.055) / 1.055, 2.4), v / 12.92, v <= 0.04045);
 }
 
-fn apply_cohort_a_optics(raw_in: vec3<f32>, gid: vec3<u32>, dims: vec2<u32>, tuning: vec4<f32>, is_oel: bool) -> vec3<f32> {
-    var col = max(safe_fin3(raw_in), vec3<f32>(0.0));
-    let core_ctrl = clamp(safe_fin(tuning.x), 0.0, 1.0);
-    let grid_ctrl = clamp(safe_fin(tuning.y), 0.0, 1.0);
-    let mesh_ctrl = clamp(safe_fin(tuning.z), 0.0, 1.0);
+fn fl_hdr(c: vec3<f32>, gain: f32) -> vec3<f32> {
+    return vec3<f32>(srgb_ch_to_lin(c.r), srgb_ch_to_lin(c.g), srgb_ch_to_lin(c.b)) * gain;
+}
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
-    let fw = max(f32(dims.x), 1.0);
-    let fh = max(f32(dims.y), 1.0);
-    let inset_x = min(BEZEL_SAFE_INSET_PX, fw * 0.06);
-    let inset_y = min(BEZEL_SAFE_INSET_PX, fh * 0.11);
-    let in_safe = px >= inset_x && px <= fw - inset_x && py >= inset_y && py <= fh - inset_y;
+fn read13(arr: array<vec4<f32>, 4>, idx_in: i32) -> f32 {
+    let idx = clamp(idx_in, 0, 12);
+    let g = arr[idx / 4];
+    let lane = idx % 4;
+    if (lane == 0) { return safe_fin(g.x); }
+    if (lane == 1) { return safe_fin(g.y); }
+    if (lane == 2) { return safe_fin(g.z); }
+    return safe_fin(g.w);
+}
 
-    // Signal-excited etched-glass graticule resting at 6% and brightening to 24%..28% near active energy
-    if (in_safe) {
-        let ux = (px - inset_x) / max(fw - 2.0 * inset_x, 1.0);
-        let uy = (fh - inset_y - py) / max(fh - 2.0 * inset_y, 1.0);
-        let bin_x = i32(clamp(ux * 108.0, 0.0, 127.0));
-        let band_e = clamp(safe_fin(textureLoad(t_audio_data, vec2<i32>(bin_x, 1), 0).b), 0.0, 1.0) * PLOT_HEADROOM_CAP;
-        let h_line = abs(fract(uy * 4.0) - 0.5) < 0.012;
-        let v_line = abs(fract(ux * 8.0) - 0.5) < 0.008;
-        if ((h_line || v_line) && uy >= 0.08 && uy <= PLOT_HEADROOM_CAP && max(col.r, max(col.g, col.b)) < 0.18) {
-            let near_e = exp(-abs(uy - band_e) * 5.5) * band_e;
-            let grat_i = mix(0.06, 0.27, clamp(near_e * (0.45 + 1.05 * grid_ctrl), 0.0, 1.0));
-            let grat_tint = select(vec3<f32>(0.24, 0.72, 0.68), vec3<f32>(0.30, 0.68, 0.96), is_oel);
-            col += grat_tint * grat_i * 0.35;
+fn interp_dbass(u_band: f32) -> f32 {
+    let f = clamp(u_band, 0.0, 12.0);
+    let i0 = i32(floor(f));
+    let i1 = min(i0 + 1, 12);
+    let t = smoothstep(0.0, 1.0, fract(f));
+    return mix(read13(u_abp.dbass_curve_13, i0), read13(u_abp.dbass_curve_13, i1), t);
+}
+
+fn in_rect(px: f32, py: f32, r: vec4<f32>) -> bool {
+    return px >= r.x && px < r.x + r.z && py >= r.y && py < r.y + r.w;
+}
+
+fn load_ink(ix: i32, iy: i32) -> f32 {
+    let d = textureDimensions(t_ink);
+    if (ix < 0 || ix >= i32(d.x) || iy < 0 || iy >= i32(d.y)) { return 0.0; }
+    return clamp(textureLoad(t_ink, vec2<i32>(ix, iy), 0).r, 0.0, 1.0);
+}
+
+fn sony_zone_col(h: f32, classic_mode: bool) -> vec3<f32> {
+    let ice = fl_hdr(vec3<f32>(0.078, 0.863, 1.000), 1.54);     // #14DCFF
+    let em = fl_hdr(vec3<f32>(0.157, 1.000, 0.588), 1.58);      // #28FF96
+    let wht = fl_hdr(vec3<f32>(0.910, 0.984, 1.000), 1.62);     // #E8FBFF
+    let amb = fl_hdr(vec3<f32>(1.000, 0.769, 0.118), 1.84);     // #FFC41E
+    let crim = fl_hdr(vec3<f32>(1.000, 0.161, 0.259), 2.02);    // #FF2942
+    if (classic_mode) {
+        if (h < 0.42) { return ice; }
+        if (h < 0.72) { return wht; }
+        if (h < 0.88) { return amb; }
+        return crim;
+    }
+    if (h < 0.34) { return ice; }
+    if (h < 0.62) { return em; }
+    if (h < 0.82) { return amb; }
+    return crim;
+}
+
+fn eval_motion_bar(px: f32, py: f32, r: vec4<f32>, phase: f32, energy: f32, right_side: bool) -> vec3<f32> {
+    let ice = fl_hdr(vec3<f32>(0.078, 0.863, 1.000), 1.48);
+    let em = fl_hdr(vec3<f32>(0.157, 1.000, 0.588), 1.48);
+    let crim = fl_hdr(vec3<f32>(1.000, 0.161, 0.259), 1.85);
+    let ux = (px - r.x) / max(r.z, 1.0);
+    let uy = (py - r.y) / max(r.w, 1.0);
+    if (ux < 0.14 || ux > 0.86) { return vec3<f32>(0.0); }
+    let cells = 18.0;
+    let cy_f = fract(uy * cells);
+    if (cy_f < 0.18 || cy_f > 0.82) { return vec3<f32>(0.0); }
+    let row_i = floor(uy * cells) / cells;
+    let dir = select(1.0, -1.0, right_side);
+    let wave = 0.5 + 0.5 * sin((row_i * 2.4 + phase * dir) * 6.28318);
+    let pulse_m = smoothstep(0.32, 0.90, wave * (0.45 + 0.72 * clamp(energy, 0.0, 1.0)));
+    let tint = mix(ice, mix(em, crim, smoothstep(0.65, 1.0, wave)), wave * 0.85);
+    return tint * (0.045 + 0.95 * pulse_m);
+}
+
+fn eval_dbass_steps(px: f32, py: f32, r: vec4<f32>, dbass_lv: i32) -> vec3<f32> {
+    let em = fl_hdr(vec3<f32>(0.157, 1.000, 0.588), 1.56);
+    let amb = fl_hdr(vec3<f32>(1.000, 0.769, 0.118), 1.80);
+    let crim = fl_hdr(vec3<f32>(1.000, 0.161, 0.259), 1.98);
+    let lx = (px - r.x) / max(r.z, 1.0);
+    let ly = 1.0 - (py - r.y) / max(r.w, 1.0);
+    let slot = i32(clamp(floor(lx * 3.0), 0.0, 2.0));
+    let fx = fract(lx * 3.0);
+    if (fx < 0.12 || fx > 0.88) { return vec3<f32>(0.0); }
+    let bar_h = 0.42 + f32(slot) * 0.28;
+    if (ly < 0.04 || ly > bar_h) { return vec3<f32>(0.0); }
+    let step_c = select(em, select(amb, crim, slot == 2), slot >= 1);
+    let is_on = slot < dbass_lv;
+    return step_c * select(0.02, 1.18, is_on);
+}
+
+fn eval_ladder(px: f32, py: f32, r: vec4<f32>, lvl: f32) -> vec3<f32> {
+    let ux = (px - r.x) / max(r.z, 1.0);
+    let uy = 1.0 - (py - r.y) / max(r.w, 1.0);
+    if (ux < 0.14 || ux > 0.86) { return vec3<f32>(0.0); }
+    let segs = 16.0;
+    let sf = fract(uy * segs);
+    if (sf < 0.18 || sf > 0.84) { return vec3<f32>(0.0); }
+    let thr = (floor(uy * segs) + 0.5) / segs;
+    let tint = sony_zone_col(thr, true);
+    let lit = lvl > 0.015 && thr <= clamp(lvl, 0.0, 0.98);
+    return tint * select(0.04, 1.16, lit);
+}
+
+fn eval_rta_bars13(px: f32, py: f32, r: vec4<f32>, iso_3d: bool) -> vec3<f32> {
+    let crim = fl_hdr(vec3<f32>(1.000, 0.161, 0.259), 2.12);
+    let ux = clamp((px - r.x) / max(r.z, 1.0), 0.0, 0.9999);
+    let uy = clamp(1.0 - (py - r.y) / max(r.w, 1.0), 0.0, 1.0);
+    let bi = clamp(i32(floor(ux * 13.0)), 0, 12);
+    let bx = fract(ux * 13.0);
+    let lv = clamp(read13(u_abp.levels_13, bi), 0.0, 0.97);
+    let pk = clamp(max(read13(u_abp.peaks_13, bi), lv), 0.0, 0.99);
+    let segs = 14.0;
+    let seg_i = floor(uy * segs);
+    let seg_f = fract(uy * segs);
+    let seg_thr = (seg_i + 0.5) / segs;
+    let pk_i = floor(clamp(pk, 0.0, 0.999) * segs);
+
+    if (iso_3d) {
+        let in_front = bx > 0.09 && bx < 0.72;
+        let in_side = bx >= 0.72 && bx < 0.87;
+        if (in_front && seg_f > 0.16 && seg_f < 0.86) {
+            if (pk > 0.025 && seg_i == pk_i) { return crim * 1.18; }
+            if (lv > 0.015 && seg_thr <= lv) {
+                let bevel = select(1.0, 1.32, seg_f > 0.68);
+                return sony_zone_col(seg_thr, false) * bevel;
+            }
+            return sony_zone_col(seg_thr, false) * 0.028;
+        }
+        if (in_side) {
+            let side_t = (bx - 0.72) / 0.15;
+            let uy_iso = uy - side_t * 0.042;
+            let iso_f = fract(uy_iso * segs);
+            let iso_thr = (floor(uy_iso * segs) + 0.5) / segs;
+            if (uy_iso >= 0.0 && iso_f > 0.16 && iso_f < 0.86 && lv > 0.015 && iso_thr <= lv) {
+                return sony_zone_col(iso_thr, false) * 0.50;
+            }
+        }
+        return vec3<f32>(0.0);
+    }
+
+    if (bx > 0.10 && bx < 0.90 && seg_f > 0.16 && seg_f < 0.86) {
+        if (pk > 0.025 && seg_i == pk_i) { return crim * 1.18; }
+        if (lv > 0.015 && seg_thr <= lv) {
+            let cap = select(1.0, 1.24, seg_f > 0.68);
+            return sony_zone_col(seg_thr, true) * cap;
+        }
+        return sony_zone_col(seg_thr, true) * 0.026;
+    }
+    return vec3<f32>(0.0);
+}
+
+fn eval_dso_radar(px: f32, py: f32, r: vec4<f32>, dso_stage: i32) -> vec3<f32> {
+    let ice = fl_hdr(vec3<f32>(0.078, 0.863, 1.000), 1.54);
+    let em = fl_hdr(vec3<f32>(0.157, 1.000, 0.588), 1.58);
+    let amb = fl_hdr(vec3<f32>(1.000, 0.769, 0.118), 1.84);
+    let crim = fl_hdr(vec3<f32>(1.000, 0.161, 0.259), 2.02);
+
+    let cx = u_abp.dso_and_optics.x;
+    let cy = u_abp.dso_and_optics.y;
+    let width_f = clamp(u_abp.stereo_state.z, 0.45, 1.40);
+    let phase = u_abp.stereo_state.w;
+    let punch = clamp(u_abp.dynamics.x, 0.0, 1.0);
+    let max_rad = min(r.z * 0.46, r.w * 0.76);
+    var emit = vec3<f32>(0.0);
+
+    // Horizon baseline under elevating soundstage arcs.
+    if (abs(py - cy) < max(r.w * 0.010, 1.2) && abs(px - cx) < r.z * 0.44) {
+        emit += em * 0.78;
+    }
+
+    let dx = (px - cx) / (0.96 + 0.14 * width_f);
+    let dy = cy - py;
+    if (dy > 0.0) {
+        let rad = length(vec2<f32>(dx, dy));
+        let lift_scale = 0.72 + f32(dso_stage) * 0.13;
+        let pulse = (0.5 + 0.5 * sin(phase * 6.28318)) * 0.055 * (0.4 + 0.6 * punch);
+        for (var k = 0; k < 3; k = k + 1) {
+            let arc_r = max_rad * (0.34 + f32(k) * 0.29) * lift_scale + max_rad * pulse;
+            let ad = abs(rad - arc_r);
+            if (ad < max(r.w * 0.024, 2.4)) {
+                let arc_lit = k < dso_stage;
+                let arc_c = select(em, select(ice, crim, k == 2), k >= 1);
+                let g_val = exp(-sq(ad / max(r.w * 0.0085, 0.95)));
+                emit = max(emit, arc_c * g_val * select(0.032, 1.30 - f32(k) * 0.08, arc_lit));
+            }
+        }
+        // Elevating virtual dashboard soundstage apex beacon.
+        let apex_y = max_rad * (0.28 + 0.22 * f32(dso_stage) + 0.10 * punch);
+        let apex_d = length(vec2<f32>(dx, dy - apex_y));
+        let apex_r = max(r.w * 0.036, 3.6);
+        if (apex_d < apex_r) {
+            let k_apex = exp(-sq(apex_d / max(apex_r * 0.52, 1.8)));
+            emit = max(emit, amb * k_apex * select(0.035, 1.42, dso_stage > 0));
         }
     }
-
-    // Incandescent core desaturation toward crisp white while preserving saturated phosphor envelope
-    let peak_c = max(col.r, max(col.g, col.b));
-    let hot_drive = smoothstep(0.65, 2.20, peak_c);
-    let desat = clamp(core_ctrl * hot_drive * 0.62, 0.0, 0.46);
-    let hot_white = vec3<f32>(1.00, 0.98, 0.95) * peak_c;
-    col = mix(col, hot_white, desat);
-
-    // Subtle hexagonal anode micro-mesh (VFD/FL) or fine dot-pitch pixel matrix (OEL)
-    if (is_oel) {
-        let px_g = (gid.x & 1u) == 0u;
-        let py_g = (gid.y & 1u) == 0u;
-        let pitch_atten = select(1.0, 1.0 - 0.14 * (0.35 + 0.65 * mesh_ctrl), px_g || py_g);
-        col *= pitch_atten;
-    } else {
-        let hx = (gid.x + (gid.y & 2u)) & 3u;
-        let hy = gid.y & 3u;
-        let hex_atten = select(1.0, 1.0 - 0.13 * (0.35 + 0.65 * mesh_ctrl), hx == 0u || hy == 0u);
-        col *= hex_atten;
-    }
-
-    // Soft outer bezel lip safety attenuation keeping edge text/ticks clear of recessed frames
-    let safe_lip = select(0.28, 1.0, px >= inset_x * 0.45 && px <= fw - inset_x * 0.45 && py >= inset_y * 0.40 && py <= fh - inset_y * 0.40);
-    return clamp(col * safe_lip, vec3<f32>(0.0), vec3<f32>(16.0));
+    return emit;
 }
 
-
-fn read32(arr: array<vec4<f32>, 8>, i: i32) -> f32 {
-    let idx = clamp(i, 0, 31);
-    let v = arr[idx / 4];
-    switch (idx % 4) {
-        case 0: { return v.x; }
-        case 1: { return v.y; }
-        case 2: { return v.z; }
-        default: { return v.w; }
-    }
-}
-
-fn glyph_bits(code: u32) -> vec2<u32> {
-    switch (code) {
-        case 45u:  { return vec2<u32>(0x1F000000u, 0x000000u); } // -
-        case 48u:  { return vec2<u32>(0x1513110Eu, 0x0E1119u); } // 0
-        case 54u:  { return vec2<u32>(0x1E10110Eu, 0x0E1111u); } // 6
-        case 65u:  { return vec2<u32>(0x1F11110Eu, 0x111111u); } // A
-        case 66u:  { return vec2<u32>(0x1E11111Eu, 0x1E1111u); } // B
-        case 67u:  { return vec2<u32>(0x1010110Eu, 0x0E1110u); } // C
-        case 68u:  { return vec2<u32>(0x1111121Cu, 0x1C1211u); } // D
-        case 77u:  { return vec2<u32>(0x15151B11u, 0x111111u); } // M
-        case 79u:  { return vec2<u32>(0x1111110Eu, 0x0E1111u); } // O
-        case 83u:  { return vec2<u32>(0x0E10100Fu, 0x1E0101u); } // S
-        case 88u:  { return vec2<u32>(0x040A1111u, 0x11110Au); } // X
-        case 183u: { return vec2<u32>(0x0C0C0000u, 0x000000u); } // ·
-        default:   { return vec2<u32>(0u, 0u); }
-    }
-}
-
-fn read_dot(code: u32, col_i: i32, row_i: i32) -> f32 {
-    if (col_i < 0 || col_i > 4 || row_i < 0 || row_i > 6) { return 0.0; }
-    let bits = glyph_bits(code);
-    let b = select((bits.y >> (u32(row_i - 4) * 8u)) & 0xFFu, (bits.x >> (u32(row_i) * 8u)) & 0xFFu, row_i < 4);
-    return select(0.0, 1.0, ((b >> u32(4 - col_i)) & 1u) == 1u);
-}
-
-fn draw_m600_text(px: f32, py: f32, ox: f32, oy: f32, cell: f32, gap: f32, count: i32, kind: i32) -> vec2<f32> {
-    let pitch = cell * 5.0 + gap;
-    let lx = px - ox;
-    let ly = py - oy;
-    if (lx < 0.0 || ly < 0.0 || ly >= cell * 7.0) { return vec2<f32>(0.0); }
-    let ci = i32(floor(lx / pitch));
-    if (ci < 0 || ci >= count) { return vec2<f32>(0.0); }
-    let cx = lx - f32(ci) * pitch;
-    if (cx >= cell * 5.0) { return vec2<f32>(0.0); }
-    let fx = fract(cx / cell);
-    let fy = fract(ly / cell);
-    let in_dot = 1.0 - smoothstep(0.32, 0.52, length(vec2<f32>(fx - 0.5, fy - 0.5)));
-    var ch = 32u;
-    if (kind == 0) {
-        // "CDX-M600 · D-BASS" (17)
-        switch (ci) {
-            case 0:  { ch = 67u; } case 1:  { ch = 68u; } case 2:  { ch = 88u; } case 3:  { ch = 45u; }
-            case 4:  { ch = 77u; } case 5:  { ch = 54u; } case 6:  { ch = 48u; } case 7:  { ch = 48u; }
-            case 8:  { ch = 32u; } case 9:  { ch = 183u; } case 10: { ch = 32u; } case 11: { ch = 68u; }
-            case 12: { ch = 45u; } case 13: { ch = 66u; } case 14: { ch = 65u; } case 15: { ch = 83u; }
-            case 16: { ch = 83u; } default: {}
-        }
-    } else {
-        // "DSO" (3)
-        switch (ci) {
-            case 0: { ch = 68u; } case 1: { ch = 83u; } case 2: { ch = 79u; } default: {}
+fn eval_matrix_dbass(px: f32, py: f32, r: vec4<f32>) -> vec3<f32> {
+    let ice = fl_hdr(vec3<f32>(0.078, 0.863, 1.000), 1.50);
+    let em = fl_hdr(vec3<f32>(0.157, 1.000, 0.588), 1.52);
+    let amb = fl_hdr(vec3<f32>(1.000, 0.769, 0.118), 1.88);
+    let crim = fl_hdr(vec3<f32>(1.000, 0.161, 0.259), 2.08);
+    let ux = clamp((px - r.x) / max(r.z, 1.0), 0.0, 0.9999);
+    let uy = clamp(1.0 - (py - r.y) / max(r.w, 1.0), 0.0, 1.0);
+    let cols = 26.0;
+    let rows = 16.0;
+    let cx_f = ux * cols;
+    let ry_f = uy * rows;
+    let ci = clamp(i32(floor(cx_f)), 0, 25);
+    let ri = clamp(i32(floor(ry_f)), 0, 15);
+    let bi = ci / 2;
+    let lv = clamp(read13(u_abp.levels_13, bi), 0.0, 0.97);
+    let pk = clamp(max(read13(u_abp.peaks_13, bi), lv), 0.0, 0.99);
+    let sub_bias = select(0.95, 1.03, (ci & 1) == 0);
+    let eff_lv = clamp(lv * sub_bias, 0.0, 0.98);
+    let d_dot = length((vec2<f32>(fract(cx_f), fract(ry_f)) - vec2<f32>(0.5)) * vec2<f32>(1.0, 0.92));
+    let dot_m = 1.0 - smoothstep(0.28, 0.42, d_dot);
+    let thr = (f32(ri) + 0.5) / rows;
+    let pk_ri = i32(floor(clamp(pk, 0.0, 0.999) * rows));
+    var emit = vec3<f32>(0.0);
+    if (dot_m > 0.01) {
+        if (pk > 0.025 && ri == pk_ri) {
+            emit += crim * dot_m * 1.16;
+        } else if (eff_lv > 0.015 && thr <= eff_lv) {
+            emit += sony_zone_col(thr, false) * dot_m;
+        } else {
+            emit += mix(ice, em, thr) * dot_m * 0.036;
         }
     }
-    return vec2<f32>(in_dot, read_dot(ch, i32(floor(cx / cell)), i32(floor(ly / cell))) * in_dot);
-}
-
-// 7-color Sony FL high-contrast palette from low cobalt-cyan -> emerald -> amber -> blazing coral-magenta
-fn sony_fl_color(h: f32) -> vec3<f32> {
-    if (h < 0.16) {
-        return vec3<f32>(0.14, 0.42, 1.00); // cobalt
-    } else if (h < 0.34) {
-        return vec3<f32>(0.08, 0.92, 1.00); // electric cyan
-    } else if (h < 0.52) {
-        return vec3<f32>(0.12, 1.00, 0.56); // emerald
-    } else if (h < 0.68) {
-        return vec3<f32>(0.68, 1.00, 0.22); // lime-gold
-    } else if (h < 0.82) {
-        return vec3<f32>(1.00, 0.68, 0.10); // amber
-    } else if (h < 0.92) {
-        return vec3<f32>(1.00, 0.33, 0.16); // coral
+    // 0 dB horizon reference & glowing sharp-Q D-BASS auto-level contour spline.
+    let mid_y = r.y + r.w * 0.62;
+    if (abs(py - mid_y) < 0.85) {
+        emit += ice * 0.16;
     }
-    return vec3<f32>(1.00, 0.14, 0.48); // blazing coral-magenta
+    let u_band = ux * 13.0 - 0.5;
+    let db_v = clamp(interp_dbass(u_band), -0.95, 0.95);
+    let sp_y = mid_y - db_v * r.w * 0.46;
+    let sp_glow = exp(-sq((py - sp_y) / max(r.w * 0.020, 1.4)));
+    emit += mix(amb, crim, smoothstep(0.45, 0.95, db_v)) * sp_glow * 1.24;
+    let bk = clamp(i32(round(u_band)), 0, 12);
+    let kx = r.x + ((f32(bk) + 0.5) / 13.0) * r.z;
+    let ky = mid_y - clamp(read13(u_abp.dbass_curve_13, bk), -0.95, 0.95) * r.w * 0.46;
+    let kd = length(vec2<f32>(px - kx, py - ky));
+    if (kd < max(r.w * 0.055, 3.8)) {
+        emit += amb * exp(-sq(kd / max(r.w * 0.022, 1.5))) * 1.32;
+    }
+    return emit;
 }
 
 @compute @workgroup_size(16, 16)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
-
-    let _fw = max(f32(dims.x), 1.0);
-    let _fh = max(f32(dims.y), 1.0);
-    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
-    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
-    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
-    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 256.0) {
-        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
-        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+    let px = f32(gid.x) + 0.5;
+    let py = f32(gid.y) + 0.5;
+    let gate = clamp(safe_fin(u_abp.dso_and_optics.w), 0.0, 1.0);
+    let dock_y = safe_fin(u_abp.panel_state.w);
+    if (gate <= 1.0e-5 || py < dock_y) {
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(0.0, 0.0, 0.0, 1.0));
         return;
     }
-    let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
 
-    // Pure pitch-obsidian black-panel substrate so glowing FL spectrum floats in stealth black glass
-    let bg = vec3<f32>(0.0006, 0.0010, 0.0018);
-    let cyan = vec3<f32>(0.10, 0.94, 1.00);
-    let emerald = vec3<f32>(0.12, 1.00, 0.58);
-    let magenta = vec3<f32>(1.00, 0.16, 0.52);
-    let amber = vec3<f32>(1.00, 0.68, 0.12);
+    let tw = max(u_abp.canvas.x, 1.0);
+    let top_rule = u_abp.canvas.z;
+    let bot_rule = u_abp.canvas.w;
+    let lum_s = clamp(safe_fin(u_abp.dso_and_optics.z), 0.55, 1.35);
+    let pat_i = i32(round(u_abp.panel_state.x));
+    let dbass_lv = i32(round(u_abp.panel_state.y));
+    let dso_stage = i32(round(u_abp.panel_state.z));
+    let ice = fl_hdr(vec3<f32>(0.078, 0.863, 1.000), 1.52);
+    let amb = fl_hdr(vec3<f32>(1.000, 0.769, 0.118), 1.78);
 
-    // Fine dot-matrix anode mesh mask
-    let mesh_x = gid.x & 3u;
-    let mesh_y = gid.y & 3u;
-    let mesh_mask = select(1.0, 0.72, mesh_x == 3u || mesh_y == 3u);
-
-    var col = bg;
-
-    // Header telemetry: "CDX-M600 · D-BASS"
-    let hdr = draw_m600_text(px, py, 34.0, 14.0, 3.0, 4.4, 17, 0);
-    if (hdr.x > 0.5 && hdr.y > 0.5) {
-        col = cyan * 2.25 * mesh_mask;
+    // Pure pitch-obsidian Active Black Panel substrate (zeroed strictly by gate).
+    var col = vec3<f32>(0.0008, 0.0014, 0.0024) * gate;
+    if (abs(py - top_rule) < 0.80 || abs(py - bot_rule) < 0.80) {
+        let edge_f = smoothstep(4.0, 24.0, px) * smoothstep(tw - 4.0, tw - 24.0, px);
+        col += ice * 0.28 * edge_f * lum_s * gate;
+    }
+    if (in_rect(px, py, u_abp.dbass_meter_rect)) {
+        col += eval_dbass_steps(px, py, u_abp.dbass_meter_rect, dbass_lv) * lum_s * gate;
+    }
+    if (in_rect(px, py, u_abp.motion_l_rect)) {
+        col += eval_motion_bar(px, py, u_abp.motion_l_rect, u_abp.stereo_state.w, u_abp.stereo_state.x, false) * lum_s * gate;
+    } else if (in_rect(px, py, u_abp.motion_r_rect)) {
+        col += eval_motion_bar(px, py, u_abp.motion_r_rect, u_abp.stereo_state.w, u_abp.stereo_state.y, true) * lum_s * gate;
     }
 
-    // D-BASS 3-step live bar indicator beside header
-    let dbass_on = u_oel.status_a.x > 0.5;
-    let dbass_lv = clamp(u_oel.status_a.y, 0.0, 1.0);
-    for (var s = 0; s < 3; s = s + 1) {
-        let sx0 = 408.0 + f32(s) * 28.0;
-        let sy0 = 16.0 + f32(2 - s) * 4.0;
-        let sy1 = 35.0;
-        if (px >= sx0 && px <= sx0 + 20.0 && py >= sy0 && py <= sy1) {
-            let step_lit = dbass_on && (f32(s) / 3.0 <= dbass_lv + 0.15);
-            let step_col = select(amber * 0.18, mix(emerald, magenta, f32(s) * 0.45) * 2.55, step_lit);
-            col = step_col * mesh_mask;
+    if (pat_i == 0) {
+        if (in_rect(px, py, u_abp.rta_rect)) {
+            col += eval_rta_bars13(px, py, u_abp.rta_rect, true) * lum_s * gate;
+        } else if (in_rect(px, py, u_abp.dso_rect)) {
+            col += eval_dso_radar(px, py, u_abp.dso_rect, dso_stage) * lum_s * gate;
         }
-    }
-
-    // Header separator glow line
-    if (py >= 48.0 && py < 50.0 && px >= 28.0 && px <= 996.0) {
-        col = cyan * 0.36;
-    }
-
-    // 13-band wide-bar 3D isometric dot-matrix FL spectrum analyzer
-    let rx0 = 34.0;
-    let rw = 715.0;
-    let top_y = 62.0;
-    let bot_y = 232.0;
-    if (px >= rx0 && px < rx0 + rw && py >= top_y && py <= bot_y) {
-        let col_pitch = rw / 13.0;
-        let lx = px - rx0;
-        let bi = i32(clamp(floor(lx / col_pitch), 0.0, 12.0));
-        let bx = fract(lx / col_pitch);
-
-        let lv = clamp(read32(u_oel.levels_32, bi), 0.0, 0.98);
-        let pk = clamp(max(read32(u_oel.peaks_32, bi), lv), lv, 1.0);
-
-        let ny = (bot_y - py) / (bot_y - top_y);
-        let segs = 14.0;
-        let seg_f = fract(ny * segs);
-        let seg_i = floor(ny * segs);
-        let seg_thr = (seg_i + 0.5) / segs;
-
-        if (seg_f > 0.16 && seg_f < 0.86) {
-            let base_c = sony_fl_color(seg_thr);
-            let lit = seg_thr <= lv;
-            let is_peak = (pk > 0.004) && abs(seg_thr - pk) < (0.55 / segs);
-            let in_front = bx > 0.08 && bx < 0.72;
-            let in_side = bx >= 0.72 && bx < 0.86;
-            // Subtle isometric slant on right extrusion flank
-            let side_shift = (bx - 0.72) / 0.14;
-            let ny_iso = ((bot_y - py) - side_shift * 5.0) / (bot_y - top_y);
-            let iso_thr = (floor(ny_iso * segs) + 0.5) / segs;
-            let iso_lit = iso_thr >= 0.0 && iso_thr <= lv && fract(ny_iso * segs) > 0.16 && fract(ny_iso * segs) < 0.86;
-
-            if (in_front) {
-                if (is_peak) {
-                    col = magenta * 3.15 * mesh_mask;
-                } else if (lit) {
-                    // Brighter 3D isometric top bevel cap on each segment
-                    let bevel_boost = select(2.05, 2.75, seg_f > 0.68);
-                    col = base_c * bevel_boost * mesh_mask;
-                } else {
-                    col = base_c * 0.032;
-                }
-            } else if (in_side && iso_lit) {
-                col = sony_fl_color(iso_thr) * 0.88 * mesh_mask;
-            }
+    } else if (pat_i == 1) {
+        if (in_rect(px, py, u_abp.rta_rect)) {
+            col += eval_rta_bars13(px, py, u_abp.rta_rect, false) * lum_s * gate;
+        } else if (in_rect(px, py, u_abp.ladder_l_rect)) {
+            col += eval_ladder(px, py, u_abp.ladder_l_rect, u_abp.stereo_state.x) * lum_s * gate;
+        } else if (in_rect(px, py, u_abp.ladder_r_rect)) {
+            col += eval_ladder(px, py, u_abp.ladder_r_rect, u_abp.stereo_state.y) * lum_s * gate;
         }
+    } else if (in_rect(px, py, u_abp.rta_rect)) {
+        col += eval_matrix_dbass(px, py, u_abp.rta_rect) * lum_s * gate;
     }
 
-    // Bottom horizontal base line under the 13 wide bars
-    if (py >= 235.0 && py < 238.0 && px >= rx0 && px <= rx0 + rw) {
-        col = cyan * 0.95;
+    let ink = load_ink(i32(gid.x), i32(gid.y));
+    if (ink > 0.01) {
+        let is_top_right = py < top_rule && px > tw * 0.45;
+        let ink_tint = select(ice * 1.12, amb * 1.10, is_top_right);
+        col = mix(col, ink_tint * lum_s, ink * 0.94);
     }
 
-    // Right-flank DSO (Dynamic Soundstage Organizer) spatial arc indicator
-    let dso_cx = 882.0;
-    let dso_cy = 198.0;
-    let dso_on = u_oel.status_a.z > 0.5;
-    let width_f = clamp(u_oel.anim.w, 0.4, 1.4);
-    let anim_t = u_oel.anim.x;
-
-    if (px >= 770.0 && px <= 994.0 && py >= 60.0 && py <= 236.0) {
-        // Soundstage horizon baseline
-        if (abs(py - dso_cy) < 1.8 && abs(px - dso_cx) < 96.0) {
-            col = emerald * 1.15;
-        }
-        // "DSO" badge inside indicator
-        let dso_txt = draw_m600_text(px, py, 845.0, 206.0, 3.0, 4.0, 3, 1);
-        if (dso_txt.x > 0.5 && dso_txt.y > 0.5) {
-            col = select(emerald * 0.65, emerald * 2.45, dso_on) * mesh_mask;
-        }
-        // 3 concentric elevating virtual soundstage arcs pulsing with stereo correlation
-        let dx = (px - dso_cx) / (1.05 + 0.14 * width_f);
-        let dy = dso_cy - py;
-        if (dy > 0.0) {
-            let rad = sqrt(dx * dx + dy * dy);
-            let bp_g = smoothstep(0.002, 0.025, abs(u_oel.anim.y) + abs(u_oel.anim.z));
-            let pulse = (0.5 + 0.5 * sin(anim_t * 3.0 + u_oel.anim.y * 6.283)) * bp_g;
-            for (var k = 0; k < 3; k = k + 1) {
-                let target_r = 34.0 + f32(k) * 27.0 + pulse * 3.5;
-                let dist = abs(rad - target_r);
-                if (dist < 2.8) {
-                    let arc_c = select(emerald, select(cyan, magenta, k == 2), k == 1);
-                    let intensity = select(0.45, 2.35 - f32(k) * 0.28, dso_on);
-                    let glow = exp(-dist * dist * 0.48);
-                    col = max(col, arc_c * glow * intensity * mesh_mask);
-                }
-            }
-            // Center focal node dot at soundstage apex
-            let apex_d = length(vec2<f32>(dx, dy - (64.0 + u_oel.anim.z * 16.0)));
-            if (apex_d < 7.5) {
-                col = max(col, amber * (1.0 - apex_d / 7.5) * 2.75);
-            }
-        }
-    }
-
-    // Subtle glass-edge fade keeps display seamlessly floating inside black glass
-    let edge_fade = smoothstep(0.0, 0.025, uv.x) * smoothstep(1.0, 0.975, uv.x)
-        * smoothstep(0.0, 0.04, uv.y) * smoothstep(1.0, 0.96, uv.y);
-    let final_col = clamp(col * edge_fade, vec3<f32>(0.0), vec3<f32>(16.0));
-    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(apply_cohort_a_optics(final_col, gid, dims, u_oel.tuning, false), 1.0));
+    // Fine FL anode dot-pitch micro-mesh.
+    let mesh_m = select(1.0, 0.85, (gid.x & 3u) == 0u || (gid.y & 3u) == 0u);
+    col *= mesh_m * gate;
+    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(12.0)), 1.0));
 }

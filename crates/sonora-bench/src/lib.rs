@@ -19,6 +19,7 @@ pub use audits::{
     render_ui_decal_audit_pngs, render_up897_audit_pngs, render_vectorscope_5k_audit_pngs,
     render_xe744_audit_pngs, render_xe90mk2_audit_pngs, render_alpine_3331_audit_pngs,
     render_carrozzeria_fhp999_audit_pngs, render_pioneer_p8600_audit_pngs,
+    render_sony_blackpanel_audit_pngs,
     BespokeAuditSpec, BESPOKE_AUDIT_SPECS,
 };
 pub use gates::{

@@ -19,6 +19,7 @@ pub mod pioneer_p8600_audit;
 pub mod rolly_audit;
 pub mod scope_audit;
 pub mod seq_411_audit;
+pub mod sony_blackpanel_audit;
 pub mod spectrogram_audit;
 pub mod str_d2020_audit;
 pub mod ta_e1000_audit;
@@ -36,6 +37,7 @@ pub use pcb_enig_audit::render_pcb_enig_full_audit as render_pcb_enig_audit_pngs
 pub use pcb_kapton_audit::render_pcb_kapton_full_audit as render_pcb_kapton_audit_pngs;
 pub use pioneer_p8600_audit::render_pioneer_p8600_full_audit as render_pioneer_p8600_audit_pngs;
 pub use rolly_audit::render_rolly_full_audit as render_rolly_audit_pngs;
+pub use sony_blackpanel_audit::render_sony_blackpanel_full_audit as render_sony_blackpanel_audit_pngs;
 pub use up897_audit::render_up897_full_audit as render_up897_audit_pngs;
 pub use xe744_audit::render_xe744_full_audit as render_xe744_audit_pngs;
 pub use xe90mk2_audit::render_xe90mk2_full_audit as render_xe90mk2_audit_pngs;

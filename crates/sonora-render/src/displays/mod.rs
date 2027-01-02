@@ -6,6 +6,7 @@ pub mod car_vfd_wave06;
 pub mod car_vfd_wave07;
 pub mod car_vfd_wave08;
 pub mod controller;
+pub mod controller_registry;
 pub mod flagship_wave16;
 pub mod goniometer_compute;
 pub mod goniometer_view;
@@ -49,6 +50,7 @@ mod shader_lint_tests;
 pub mod up897_thermal;
 pub mod vfd_car_alpine_3331;
 pub mod vfd_car_pioneer_carrozzeria;
+pub mod vfd_car_sony_blackpanel;
 pub mod vfd_car_sony_xe744;
 pub mod vfd_car_sony_xe90mk2;
 pub mod vfd_kenwood_kdc;
@@ -105,6 +107,11 @@ pub use vfd_car_pioneer_carrozzeria::{
     CarrozzeriaAudioState, CarrozzeriaDisplayGeom, CarrozzeriaFhp999Controller,
     CarrozzeriaFhp999VfdUniform, VfdCarPioneerCarrozzeriaController,
     VfdCarPioneerCarrozzeriaGeometry, VfdCarPioneerCarrozzeriaProvider,
+};
+pub use vfd_car_sony_blackpanel::{
+    BlackPanelAudioState, BlackPanelDisplayGeom, SonyBlackPanelAudioState,
+    VfdCarSonyBlackPanelController, VfdCarSonyBlackPanelGeometry, VfdCarSonyBlackPanelProvider,
+    VfdCarSonyBlackPanelUniform,
 };
 pub use vfd_car_sony_xe744::{
     VfdCarSonyXe744Controller, VfdCarSonyXe744Geometry, VfdCarSonyXe744Provider,

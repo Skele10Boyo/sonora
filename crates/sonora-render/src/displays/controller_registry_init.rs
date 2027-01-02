@@ -1,51 +1,7 @@
 use std::sync::Arc;
 
-use sonora_core::{GhostTonalComparison, HardwareDisplayKind};
-
-use super::{DisplayController, DisplayControllerRegistry, DisplayProvider};
+use super::DisplayControllerRegistry;
 use crate::audio_gpu::AudioGroup0Resources;
-
-impl DisplayControllerRegistry {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn set_ghost_reference(&mut self, ghost: GhostTonalComparison) {
-        self.last_ghost_ref = ghost;
-    }
-
-    pub fn register<P: DisplayProvider + 'static>(&mut self, provider: P) {
-        self.providers.push(Arc::new(provider));
-        self.route_cache.clear();
-    }
-
-    pub fn supports(&self, kind: HardwareDisplayKind) -> bool {
-        if self.route_cache.contains_key(&kind) {
-            return true;
-        }
-        self.providers.iter().any(|p| p.supports(kind))
-    }
-
-    pub fn create(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        audio_group0: &AudioGroup0Resources,
-        kind: HardwareDisplayKind,
-    ) -> Option<Box<dyn DisplayController>> {
-        let provider_idx = if let Some(&idx) = self.route_cache.get(&kind) {
-            idx
-        } else {
-            let found = self.providers.iter().position(|p| p.supports(kind))?;
-            self.route_cache.insert(kind, found);
-            found
-        };
-        let provider = self.providers.get(provider_idx)?;
-        let mut ctrl = provider.create_controller(device, queue, audio_group0, kind);
-        ctrl.sync_ghost_reference(&self.last_ghost_ref);
-        Some(ctrl)
-    }
-}
 
 /// Builds the default `DisplayControllerRegistry` with every modular display/sculpture provider
 /// (including Wave H `Up897ThermalProvider` and `OelSonyRollyProvider`).
@@ -60,8 +16,8 @@ pub(crate) fn build_default_controller_registry(
         PcbKaptonFlexProvider, RtaWave11Provider,
         RtaWave12Provider, ScopeProvider, ScopesWave13Provider, ScopesWave14Provider,
         SpectrogramProvider, Up897ThermalProvider, VfdCarAlpine3331Provider,
-        VfdCarPioneerCarrozzeriaProvider, VfdCarSonyXe744Provider, VfdCarSonyXe90Mk2Provider,
-        VfdKenwoodKdcProvider,
+        VfdCarPioneerCarrozzeriaProvider, VfdCarSonyBlackPanelProvider, VfdCarSonyXe744Provider,
+        VfdCarSonyXe90Mk2Provider, VfdKenwoodKdcProvider,
         VfdMhc99EsProvider,
         VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider, VfdSeq711Provider,
         VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrAv850Provider, VfdStrD1011SProvider,
@@ -97,6 +53,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(OelPioneerP8600Provider::new(device, audio_group0));
     reg.register(OelPioneerP99RsProvider::new(device, audio_group0));
     reg.register(BioliteAlpineCda9887Provider::new(device, audio_group0));
+    reg.register(VfdCarSonyBlackPanelProvider::new(device, audio_group0));
     reg.register(VfdCarSonyXe744Provider::new(device, audio_group0));
     reg.register(VfdCarSonyXe90Mk2Provider::new(device, audio_group0));
     reg.register(VfdCarAlpine3331Provider::new(device, audio_group0));

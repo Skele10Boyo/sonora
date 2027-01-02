@@ -63,7 +63,9 @@ impl SonoraRenderer {
                 | HardwareDisplayKind::VfdCarSonyXe90Mk2
                 | HardwareDisplayKind::VfdCarAlpine3331
                 | HardwareDisplayKind::VfdCarPioneerCarrozzeria
-                | HardwareDisplayKind::OelCarPioneerDehP8600 => {}
+                | HardwareDisplayKind::OelCarPioneerDehP8600
+                | HardwareDisplayKind::VfdCarSonyBlackPanel
+                | HardwareDisplayKind::VfdCarSonyXrC900 => {}
                 HardwareDisplayKind::VfdTaE2000Esd => {
                     if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
                         if wv_rt.kind == HardwareDisplayKind::VfdTaE2000Esd {
@@ -84,19 +86,6 @@ impl SonoraRenderer {
                             enc,
                             &self.audio_group0,
                             wv_rt,
-                            snap,
-                            dt,
-                        );
-                    }
-                }
-                HardwareDisplayKind::VfdCarSonyBlackPanel
-                | HardwareDisplayKind::VfdCarSonyXrC900 => {
-                    if let Some(ref mut wv4_rt) = self.wave04_car_rt {
-                        self.wave04_car_pipes.update_and_dispatch(
-                            &self.queue,
-                            enc,
-                            &self.audio_group0,
-                            wv4_rt,
                             snap,
                             dt,
                         );

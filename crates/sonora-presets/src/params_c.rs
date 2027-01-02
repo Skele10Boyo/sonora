@@ -482,3 +482,41 @@ pub const PIONEER_P8600_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+
+pub const M600_ABP_PATTERN_OPTS: &[&str] = &[
+    "3D ISOMETRIC FL & DSO",
+    "ABP CLASSIC & MOTION",
+    "D-BASS CONTOUR MATRIX",
+];
+
+pub const M600_DBASS_OPTS: &[&str] = &["OFF", "D-BASS 1", "D-BASS 2", "D-BASS 3"];
+
+pub const M600_DSO_OPTS: &[&str] = &["OFF", "DSO 1", "DSO 2", "DSO 3"];
+
+pub const SONY_BLACKPANEL_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "m600_abp_pattern",
+        label: "ABP Spectrum Pattern",
+        kind: PresetParamKind::ChoiceEnum {
+            options: M600_ABP_PATTERN_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "m600_dbass_level",
+        label: "D-BASS Auto-Level",
+        kind: PresetParamKind::ChoiceEnum {
+            options: M600_DBASS_OPTS,
+            default_index: 2,
+        },
+    },
+    PresetParamDescriptor {
+        id: "m600_dso_stage",
+        label: "DSO Soundstage Lift",
+        kind: PresetParamKind::ChoiceEnum {
+            options: M600_DSO_OPTS,
+            default_index: 2,
+        },
+    },
+];
+

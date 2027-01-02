@@ -5,7 +5,7 @@ mod params_c;
 mod params_mastering_e;
 
 pub use catalog::PRESET_CATALOG;
-pub use params_c::{CARROZZERIA_FHP999_PARAMS, PIONEER_P8600_PARAMS};
+pub use params_c::{CARROZZERIA_FHP999_PARAMS, PIONEER_P8600_PARAMS, SONY_BLACKPANEL_PARAMS};
 
 use params_a::*;
 use glam::Vec3;
@@ -343,6 +343,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "car-pioneer-carrozzeria" => "car-pioneer-p99rs",
         "car-pioneer-oel" => "car-pioneer-p99rs",
         "car-pioneer-p99rs" => "car-alpine-cda9887",
+        "car-sony-blackpanel" => "car-sony-xr-c900",
         "car-sony-xr-c900" => "car-pioneer-p99rs",
         "car-alpine-cda9887" => "car-pioneer-p99rs",
         "car-kenwood-kdc" => "car-alpine-cda9887",

@@ -232,6 +232,7 @@ use super::*;
                     | "car-pioneer-carrozzeria"
                     | "car-pioneer-oel"
                     | "car-pioneer-p99rs"
+                    | "car-sony-blackpanel"
                     | "car-sony-xr-c900"
                     | "car-alpine-cda9887"
                     | "car-kenwood-kdc"
@@ -270,8 +271,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 28);
-        assert_eq!(false_count, 64);
+        assert_eq!(true_count, 29);
+        assert_eq!(false_count, 63);
     }
 
     #[test]

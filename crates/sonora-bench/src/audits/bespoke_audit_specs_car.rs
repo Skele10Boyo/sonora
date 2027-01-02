@@ -190,6 +190,31 @@ pub const CAR_PIONEER_P8600_SPEC: BespokeAuditSpec = BespokeAuditSpec {
     rng_seed: 0x8600_2004,
 };
 
+pub const CAR_SONY_BLACKPANEL_SPEC: BespokeAuditSpec = BespokeAuditSpec {
+    preset_id: "car-sony-blackpanel",
+    label: "2000 Sony CDX-M600 Active Black Panel",
+    out_dir: "artifacts/sony_blackpanel_audit",
+    file_5k: "01_m600_faceplate_5k_5120x1440.png",
+    file_1080_tune: "02_m600_faceplate_1080p_with_tune.png",
+    file_crop_header: "03_crop_1to1_5k_m600_cross_nav_and_ir.png",
+    file_crop_display: "04_crop_1to1_5k_m600_abp_fl_detail.png",
+    file_bare_5k: "05_m600_bare_5k_5120x1440.png",
+    file_silent_1080: "06_m600_silent_1080p.png",
+    audit_params: &[
+        ("abp_pattern", 0.0),
+        ("dbass_level", 2.0),
+        ("dso_stage", 2.0),
+        ("fl_brightness", 1.00),
+    ],
+    mock_params: &[
+        ("ABP Spectrum Pattern", "3D ISOMETRIC FL & DSO", 0.0),
+        ("D-BASS Auto-Level", "D-BASS 2", 2.0 / 3.0),
+        ("DSO Soundstage Lift", "DSO 2", 2.0 / 3.0),
+    ],
+    silent_check: SilentAuditCheck::CarSonyBlackPanelFl,
+    rng_seed: 0x600A_2000,
+};
+
 pub const CAR_KENWOOD_KDC_SPEC: BespokeAuditSpec = BespokeAuditSpec {
     preset_id: "car-kenwood-kdc",
     label: "Kenwood eXcelon KDC-X969",

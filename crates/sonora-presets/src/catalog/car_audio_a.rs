@@ -157,12 +157,12 @@ pub(crate) const PRESET_CAR_PIONEER_P99RS: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_CAR_SONY_BLACKPANEL: PresetMetadata = PresetMetadata {
         id: "car-sony-blackpanel",
         title: "Sony CDX-M600 Black Panel",
-        subtitle: "Stealth Obsidian Glass 1-DIN · 7-Color 13-Band FL · DSO & D-BASS",
+        subtitle: "2000 1-DIN Motorized Stealth Obsidian Glass \u{00b7} 7-Color 13-Band ABP FL \u{00b7} DSO & D-BASS",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyBlackPanel,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -175,7 +175,7 @@ pub(crate) const PRESET_CAR_SONY_BLACKPANEL: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: SONY_BLACKPANEL_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_SONY_XR_C900: PresetMetadata = PresetMetadata {
