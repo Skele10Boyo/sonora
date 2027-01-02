@@ -79,6 +79,9 @@ pub use faceplates::{
     faceplate_alpine_3331::{
         Alpine3331Faceplate, Alpine3331Layout, Alpine3331State, Alpine3331Uniform,
     },
+    faceplate_alpine_7909::{
+        Alpine7909Faceplate, Alpine7909Layout, Alpine7909State, Alpine7909Uniform,
+    },
     faceplate_pioneer_carrozzeria::{
         CarrozzeriaFhp999Faceplate, CarrozzeriaFhp999Layout, CarrozzeriaFhp999State,
         CarrozzeriaFhp999Uniform,
@@ -152,6 +155,8 @@ pub use displays::{
     Up897ThermalUniform,
     Alpine3331AudioState, VfdCarAlpine3331Controller, VfdCarAlpine3331Geometry,
     VfdCarAlpine3331Provider, VfdCarAlpine3331Uniform,
+    Alpine7909AudioState, Alpine7909DisplayGeom, VfdAlpine7909Uniform,
+    VfdCarAlpine7909Controller, VfdCarAlpine7909Provider,
     CarrozzeriaAudioState, CarrozzeriaDisplayGeom, CarrozzeriaFhp999Controller,
     CarrozzeriaFhp999VfdUniform, VfdCarPioneerCarrozzeriaController,
     VfdCarPioneerCarrozzeriaGeometry, VfdCarPioneerCarrozzeriaProvider,

@@ -31,6 +31,11 @@ const PASS_J2_SONY_BLACKPANEL_SHADERS: [(&str, &str); 2] = [
     ("faceplate_sony_blackpanel.wgsl", include_str!("../shaders/faceplate_sony_blackpanel.wgsl")),
 ];
 
+const PASS_J3_ALPINE_7909_SHADERS: [(&str, &str); 2] = [
+    ("vfd_alpine_7909_stack.wgsl", include_str!("../shaders/vfd_alpine_7909_stack.wgsl")),
+    ("faceplate_alpine_7909.wgsl", include_str!("../shaders/faceplate_alpine_7909.wgsl")),
+];
+
 #[test]
 fn pass_j1_pioneer_p8600_wgsl_clean_and_under_loc_limit() {
     assert_car_shaders_clean(&PASS_J1_PIONEER_P8600_SHADERS);
@@ -39,4 +44,9 @@ fn pass_j1_pioneer_p8600_wgsl_clean_and_under_loc_limit() {
 #[test]
 fn pass_j2_sony_blackpanel_wgsl_clean_and_under_loc_limit() {
     assert_car_shaders_clean(&PASS_J2_SONY_BLACKPANEL_SHADERS);
+}
+
+#[test]
+fn pass_j3_alpine_7909_wgsl_clean_and_under_loc_limit() {
+    assert_car_shaders_clean(&PASS_J3_ALPINE_7909_SHADERS);
 }

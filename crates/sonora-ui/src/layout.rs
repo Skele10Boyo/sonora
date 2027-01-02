@@ -223,6 +223,7 @@ mod tests {
                 "car-pioneer-p99rs",
                 "car-sony-blackpanel",
                 "car-sony-xr-c900",
+                "car-alpine-7909",
                 "car-alpine-cda9887",
                 "car-kenwood-kdc",
                 "sony-up897-thermal",

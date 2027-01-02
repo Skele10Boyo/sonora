@@ -65,7 +65,8 @@ impl SonoraRenderer {
                 | HardwareDisplayKind::VfdCarPioneerCarrozzeria
                 | HardwareDisplayKind::OelCarPioneerDehP8600
                 | HardwareDisplayKind::VfdCarSonyBlackPanel
-                | HardwareDisplayKind::VfdCarSonyXrC900 => {}
+                | HardwareDisplayKind::VfdCarSonyXrC900
+                | HardwareDisplayKind::VfdCarAlpine7909Stack => {}
                 HardwareDisplayKind::VfdTaE2000Esd => {
                     if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
                         if wv_rt.kind == HardwareDisplayKind::VfdTaE2000Esd {
@@ -91,8 +92,7 @@ impl SonoraRenderer {
                         );
                     }
                 }
-                HardwareDisplayKind::VfdCarAlpine7909Stack
-                | HardwareDisplayKind::VfdCarSonyCdxM8800
+                HardwareDisplayKind::VfdCarSonyCdxM8800
                 | HardwareDisplayKind::OledCarSonyXav9500Es => {
                     if let Some(ref mut wv5_rt) = self.wave05_car_rt {
                         self.wave05_car_pipes.update_and_dispatch(

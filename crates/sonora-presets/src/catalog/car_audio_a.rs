@@ -205,12 +205,12 @@ pub(crate) const PRESET_CAR_SONY_XR_C900: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_CAR_ALPINE_7909: PresetMetadata = PresetMetadata {
         id: "car-alpine-7909",
         title: "Alpine 7909J + 3347 Stack",
-        subtitle: "Twin-DIN Pull-Out Handle · 6 Emerald Chiclets · 11-Band SFC VFD",
+        subtitle: "1990 Copper-Chassis 2-DIN Pull-Out \u{00b7} Dual 18-Bit / 6 Emerald Chiclets \u{00b7} 11-Band S.F.C. VFD",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarAlpine7909Stack,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -223,7 +223,7 @@ pub(crate) const PRESET_CAR_ALPINE_7909: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: ALPINE_7909_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_ALPINE_CDA9887: PresetMetadata = PresetMetadata {

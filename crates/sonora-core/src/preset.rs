@@ -177,9 +177,7 @@ impl HardwareDisplayKind {
     pub const fn is_wave05_car_vfd(self) -> bool {
         matches!(
             self,
-            Self::VfdCarAlpine7909Stack
-                | Self::VfdCarSonyCdxM8800
-                | Self::OledCarSonyXav9500Es
+            Self::VfdCarSonyCdxM8800 | Self::OledCarSonyXav9500Es
         )
     }
 

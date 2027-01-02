@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use super::{
-    alpine_cda_9887, faceplate_alpine_3331, faceplate_kenwood_kdc, faceplate_mhc_99es,
+    alpine_cda_9887, faceplate_alpine_3331, faceplate_alpine_7909, faceplate_kenwood_kdc,
+    faceplate_mhc_99es,
     faceplate_pcb_enig, faceplate_pcb_kapton, faceplate_pioneer_carrozzeria,
     faceplate_pioneer_p8600, faceplate_seq_333,
     faceplate_seq_411, faceplate_sony_blackpanel, faceplate_sony_rolly, faceplate_sony_xe744, faceplate_sony_xe90mk2,
@@ -44,6 +45,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
             | "car-sony-xe744"
             | "car-sony-xe90mk2"
             | "car-alpine-3331"
+            | "car-alpine-7909"
             | "car-pioneer-carrozzeria"
             | "car-pioneer-oel"
             | "car-pioneer-p99rs"
@@ -226,6 +228,14 @@ pub fn create_bespoke_faceplate(
                 materials,
             ),
         )),
+        "car-alpine-7909" => Some(Box::new(
+            faceplate_alpine_7909::Alpine7909Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "car-pioneer-carrozzeria" => Some(Box::new(
             faceplate_pioneer_carrozzeria::CarrozzeriaFhp999Faceplate::new_with_cache(
                 device,
@@ -291,7 +301,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_twenty_nine_bespoke_units() {
+    fn registry_covers_all_thirty_bespoke_units() {
         for id in [
             "sony-up897-thermal",
             "sony-rolly-kinetic",
@@ -315,6 +325,7 @@ mod tests {
             "car-sony-xe744",
             "car-sony-xe90mk2",
             "car-alpine-3331",
+            "car-alpine-7909",
             "car-pioneer-carrozzeria",
             "car-pioneer-oel",
             "car-pioneer-p99rs",

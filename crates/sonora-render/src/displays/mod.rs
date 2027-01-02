@@ -48,6 +48,7 @@ mod shader_lint_car_tests;
 #[cfg(test)]
 mod shader_lint_tests;
 pub mod up897_thermal;
+pub mod vfd_alpine_7909_stack;
 pub mod vfd_car_alpine_3331;
 pub mod vfd_car_pioneer_carrozzeria;
 pub mod vfd_car_sony_blackpanel;
@@ -98,6 +99,10 @@ pub use pcb_kapton_flex::{
 pub use up897_thermal::{
     Up897AudioState, Up897ThermalController, Up897ThermalGeometry, Up897ThermalProvider,
     Up897ThermalUniform,
+};
+pub use vfd_alpine_7909_stack::{
+    Alpine7909AudioState, Alpine7909DisplayGeom, VfdAlpine7909Uniform,
+    VfdCarAlpine7909Controller, VfdCarAlpine7909Provider,
 };
 pub use vfd_car_alpine_3331::{
     Alpine3331AudioState, VfdCarAlpine3331Controller, VfdCarAlpine3331Geometry,

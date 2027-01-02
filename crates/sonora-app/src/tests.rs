@@ -234,6 +234,7 @@ use super::*;
                     | "car-pioneer-p99rs"
                     | "car-sony-blackpanel"
                     | "car-sony-xr-c900"
+                    | "car-alpine-7909"
                     | "car-alpine-cda9887"
                     | "car-kenwood-kdc"
                     | "sony-up897-thermal"
@@ -271,8 +272,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 29);
-        assert_eq!(false_count, 63);
+        assert_eq!(true_count, 30);
+        assert_eq!(false_count, 62);
     }
 
     #[test]

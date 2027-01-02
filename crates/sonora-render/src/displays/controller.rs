@@ -157,6 +157,14 @@ pub trait DisplayController: Send {
         _input_fader_norm: f32, _pwr_off: bool, _memory_armed: bool, _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel S.F.C./analyzer/luminance/BBE/SUBW/EQ sync for bespoke `car-alpine-7909`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_alpine_7909_panel(
+        &mut self, _sfc_venue: u8, _disp_mode: u8, _vfd_luminance: f32, _bbe_on: bool,
+        _subw_mode: u8, _dap_on: bool, _mem_idx: u8, _selected_band: u8, _user_eq_db: [f32; 11],
+        _pwr_off: bool, _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel 15-band theater / SFC / auto-EQ / MDLP sync for bespoke `car-pioneer-carrozzeria`.
     #[allow(clippy::too_many_arguments)]
     fn sync_pioneer_carrozzeria_panel(

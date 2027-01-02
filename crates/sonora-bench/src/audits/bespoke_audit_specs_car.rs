@@ -140,6 +140,30 @@ pub const CAR_ALPINE_3331_SPEC: BespokeAuditSpec = BespokeAuditSpec {
     rng_seed: 0x3331_1991,
 };
 
+pub const CAR_ALPINE_7909_SPEC: BespokeAuditSpec = BespokeAuditSpec {
+    preset_id: "car-alpine-7909",
+    label: "1990 Alpine Juba 7909J + 3347 Stack",
+    out_dir: "artifacts/alpine_7909_audit",
+    file_5k: "01_a7909_faceplate_5k_5120x1440.png",
+    file_1080_tune: "02_a7909_faceplate_1080p_with_tune.png",
+    file_crop_header: "03_crop_1to1_5k_a7909_7909j_chiclets_and_vfd.png",
+    file_crop_display: "04_crop_1to1_5k_a7909_3347_sfc_vfd.png",
+    file_bare_5k: "05_a7909_bare_5k_5120x1440.png",
+    file_silent_1080: "06_a7909_silent_1080p.png",
+    audit_params: &[
+        ("a7909_sfc_venue", 1.0),
+        ("a7909_disp_mode", 0.0),
+        ("a7909_blackout_dim", 1.00),
+    ],
+    mock_params: &[
+        ("3347 S.F.C. Sound Field", "CONCERT HALL", 0.25),
+        ("3347 Analyzer Mode", "11-BAND RTA + S.F.C. SPLINE", 0.0),
+        ("Juba VFD Luminance", "1.00 x", 0.5625),
+    ],
+    silent_check: SilentAuditCheck::CarAlpine7909Vfd,
+    rng_seed: 0x7909_3347,
+};
+
 pub const CAR_PIONEER_CARROZZERIA_SPEC: BespokeAuditSpec = BespokeAuditSpec {
     preset_id: "car-pioneer-carrozzeria",
     label: "2001 Carrozzeria FH-P999MDR",

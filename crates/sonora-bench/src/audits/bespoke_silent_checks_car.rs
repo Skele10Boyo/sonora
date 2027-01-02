@@ -296,6 +296,25 @@ pub(super) fn verify_car_silent_cutout_pixels(
                 }
             }
         }
+        SilentAuditCheck::CarAlpine7909Vfd => {
+            let lower_rect = [vx0 as f32, vy0 as f32, vw as f32, vh as f32];
+            let upper_rect = sonora_render::faceplates::faceplate_alpine_7909::Alpine7909Layout::upper_from_lower_cutout(lower_rect);
+            for rect in [lower_rect, upper_rect] {
+                let x0 = (rect[0].round() as usize + 2).min(ws);
+                let x1 = ((rect[0] + rect[2]).round() as usize).saturating_sub(2).min(ws);
+                let y0 = (rect[1].round() as usize + 2).min(h);
+                let y1 = ((rect[1] + rect[3]).round() as usize).saturating_sub(2).min(h);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if r > 32 || g > 32 || b > 32 {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+        }
         _ => return None,
     }
     Some(bad)
@@ -420,3 +439,56 @@ pub(super) fn verify_sony_blackpanel_active_cutout_and_hdr(
     }
     Ok((ice_px, warm_crimson_px))
 }
+
+/// Verifies active 1990 Alpine Juba 7909J + 3347 Twin-DIN cutout contains lower emerald + amber
+/// 11-band RTA/S.F.C. pixels, upper 7909J emerald readout pixels, and `peak_hdr >= 1.35`.
+pub(super) fn verify_alpine_7909_active_cutout_and_hdr(
+    rgba: &[u8],
+    w: u32,
+    h: u32,
+    lower_rect: [f32; 4],
+    upper_rect: [f32; 4],
+    peak_hdr: f32,
+) -> Result<(usize, usize, usize), String> {
+    let ws = w as usize;
+    let lo_x0 = (lower_rect[0].round() as usize + 2).min(ws);
+    let lo_x1 = ((lower_rect[0] + lower_rect[2]).round() as usize).saturating_sub(2).min(ws);
+    let lo_y0 = (lower_rect[1].round() as usize + 2).min(h as usize);
+    let lo_y1 = ((lower_rect[1] + lower_rect[3]).round() as usize).saturating_sub(2).min(h as usize);
+    let (mut emerald_px, mut amber_px) = (0usize, 0usize);
+    for y in lo_y0..lo_y1 {
+        for x in lo_x0..lo_x1 {
+            let off = (y * ws + x) * 4;
+            let (r, g, b) = (rgba[off], rgba[off + 1], rgba[off + 2]);
+            if g > 130 && g > r.saturating_add(30) {
+                emerald_px += 1;
+            }
+            if r > 150 && g > 80 && r > b.saturating_add(45) {
+                amber_px += 1;
+            }
+        }
+    }
+
+    let up_x0 = (upper_rect[0].round() as usize + 2).min(ws);
+    let up_x1 = ((upper_rect[0] + upper_rect[2]).round() as usize).saturating_sub(2).min(ws);
+    let up_y0 = (upper_rect[1].round() as usize + 2).min(h as usize);
+    let up_y1 = ((upper_rect[1] + upper_rect[3]).round() as usize).saturating_sub(2).min(h as usize);
+    let mut up_emerald_px = 0usize;
+    for y in up_y0..up_y1 {
+        for x in up_x0..up_x1 {
+            let off = (y * ws + x) * 4;
+            let (r, g, b) = (rgba[off], rgba[off + 1], rgba[off + 2]);
+            if g > 115 && g > r.saturating_add(24) && g > b.saturating_add(10) {
+                up_emerald_px += 1;
+            }
+        }
+    }
+
+    if emerald_px < 600 || amber_px < 60 || up_emerald_px < 100 || peak_hdr < 1.35 {
+        return Err(format!(
+            "car-alpine-7909 active check failed: emerald={emerald_px} (min 600) amber={amber_px} (min 60) up_emerald={up_emerald_px} (min 100) peak_hdr={peak_hdr:.3} (min 1.35)"
+        ));
+    }
+    Ok((emerald_px, amber_px, up_emerald_px))
+}
+

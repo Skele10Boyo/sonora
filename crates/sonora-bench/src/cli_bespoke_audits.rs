@@ -116,12 +116,16 @@ pub(crate) struct BespokeAuditCliFlags {
     /// Render the 17-shot 5K/1080p/F10/mobile/Dual-Bay/silence audit PNGs for 2000 Sony CDX-M600 Active Black Panel into artifacts/sony_blackpanel_audit/.
     #[arg(long)]
     pub sony_blackpanel_audit_renders: bool,
+
+    /// Render the 18-shot 5K/1080p/F10/mobile/Dual-Bay/silence audit PNGs for 1990 Alpine Juba 7909J + 3347 Twin-DIN Stack into artifacts/alpine_7909_audit/.
+    #[arg(long)]
+    pub alpine_7909_audit_renders: bool,
 }
 
 impl BespokeAuditCliFlags {
     pub(crate) fn run_if_requested(&self) -> Result<bool, String> {
         let mut ran = false;
-        let checks: [(bool, fn() -> Result<(), String>); 29] = [
+        let checks: [(bool, fn() -> Result<(), String>); 30] = [
             (self.ta_e2000_audit_renders, sonora_bench::render_ta_e2000_audit_pngs),
             (self.ta_n77es_audit_renders, sonora_bench::render_ta_n77es_audit_pngs),
             (self.str_d2020_audit_renders, sonora_bench::render_str_d2020_audit_pngs),
@@ -139,6 +143,7 @@ impl BespokeAuditCliFlags {
             (self.xe744_audit_renders, sonora_bench::render_xe744_audit_pngs),
             (self.xe90mk2_audit_renders, sonora_bench::render_xe90mk2_audit_pngs),
             (self.alpine_3331_audit_renders, sonora_bench::render_alpine_3331_audit_pngs),
+            (self.alpine_7909_audit_renders, sonora_bench::render_alpine_7909_audit_pngs),
             (self.carrozzeria_fhp999_audit_renders, sonora_bench::render_carrozzeria_fhp999_audit_pngs),
             (self.pioneer_p8600_audit_renders, sonora_bench::render_pioneer_p8600_audit_pngs),
             (self.sony_blackpanel_audit_renders, sonora_bench::render_sony_blackpanel_audit_pngs),

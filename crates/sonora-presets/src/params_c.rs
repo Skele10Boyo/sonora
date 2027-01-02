@@ -520,3 +520,46 @@ pub const SONY_BLACKPANEL_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub const A7909_SFC_VENUE_OPTS: &[&str] = &[
+    "BYPASS (CDS)",
+    "CONCERT HALL",
+    "LIVE CLUB",
+    "JAZZ STUDIO",
+    "STADIUM",
+];
+
+pub const A7909_DISP_MODE_OPTS: &[&str] = &[
+    "11-BAND RTA + S.F.C. SPLINE",
+    "DUAL L/R SPLIT 11-BAND RTA",
+    "JUBA CDS PEAK & NODE MATRIX",
+];
+
+pub const ALPINE_7909_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "a7909_sfc_venue",
+        label: "3347 S.F.C. Sound Field",
+        kind: PresetParamKind::ChoiceEnum {
+            options: A7909_SFC_VENUE_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "a7909_disp_mode",
+        label: "3347 Analyzer Mode",
+        kind: PresetParamKind::ChoiceEnum {
+            options: A7909_DISP_MODE_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "a7909_blackout_dim",
+        label: "Juba VFD Luminance",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.55,
+            max: 1.35,
+            default: 1.00,
+            step: 0.05,
+            unit: "x",
+        },
+    },
+];

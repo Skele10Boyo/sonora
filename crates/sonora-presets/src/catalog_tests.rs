@@ -265,8 +265,8 @@ fn preset_catalog_preserves_exact_92_index_order() {
     let actual: Vec<&str> = PRESET_CATALOG.iter().map(|p| p.id).collect();
     assert_eq!(actual.as_slice(), &expected);
     assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count(), 40);
-    assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 29);
-    assert_eq!(PRESET_CATALOG.iter().filter(|p| !p.has_bespoke_faceplate).count(), 63);
+    assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 30);
+    assert_eq!(PRESET_CATALOG.iter().filter(|p| !p.has_bespoke_faceplate).count(), 62);
     let fhp = &PRESET_CATALOG[15];
     assert_eq!(fhp.id, "car-pioneer-carrozzeria");
     assert!(fhp.has_bespoke_faceplate);
@@ -287,6 +287,13 @@ fn preset_catalog_preserves_exact_92_index_order() {
     assert_eq!(m600.params.len(), 3);
     let m600_ids: Vec<&str> = m600.params.iter().map(|d| d.id).collect();
     assert_eq!(m600_ids, vec!["m600_abp_pattern", "m600_dbass_level", "m600_dso_stage"]);
+    let a7909 = &PRESET_CATALOG[20];
+    assert_eq!(a7909.id, "car-alpine-7909");
+    assert!(a7909.has_bespoke_faceplate);
+    assert_eq!(a7909.material_set, "satin_black_hairline_aluminum");
+    assert_eq!(a7909.params.len(), 3);
+    let a7909_ids: Vec<&str> = a7909.params.iter().map(|d| d.id).collect();
+    assert_eq!(a7909_ids, vec!["a7909_sfc_venue", "a7909_disp_mode", "a7909_blackout_dim"]);
 }
 
 #[test]
@@ -313,6 +320,7 @@ fn default_companion_preset_pairs_matched_units_cleanly() {
     assert_eq!(default_companion_preset_id("car-sony-xe744"), "car-sony-xr-c900");
     assert_eq!(default_companion_preset_id("car-sony-xe90mk2"), "car-sony-xe744");
     assert_eq!(default_companion_preset_id("car-alpine-3331"), "car-alpine-cda9887");
+    assert_eq!(default_companion_preset_id("car-alpine-7909"), "car-alpine-3331");
     assert_eq!(default_companion_preset_id("car-pioneer-carrozzeria"), "car-pioneer-p99rs");
     assert_eq!(default_companion_preset_id("car-pioneer-oel"), "car-pioneer-p99rs");
     assert_eq!(default_companion_preset_id("car-pioneer-p99rs"), "car-alpine-cda9887");
